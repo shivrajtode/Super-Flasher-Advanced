@@ -14,6 +14,15 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT license"></a>
 </p>
 
+## Related projects — pick your platform
+
+> **No PC? You're in the right place.** Super Flasher Advanced is the **no-PC alternative** — flash, sideload and rescue a second Android device straight from your phone or tablet over USB OTG, in Root, Shizuku or Non-root mode. No computer needed.
+
+More flashing tools by the same developer:
+
+- **[FlashKit Desktop](https://github.com/shivrajtode/Flashkit-Desktop)** — the **PC version**: flash, sideload and rescue Android devices over USB from your Windows PC — one universal exe, no install. [![Stars](https://img.shields.io/github/stars/shivrajtode/Flashkit-Desktop?style=flat-square)](https://github.com/shivrajtode/Flashkit-Desktop/stargazers)
+- **[FlashKit (Termux)](https://github.com/shivrajtode/flashkit)** — the **Termux version**: flash, sideload and rescue a second Android device over OTG from a rooted phone, powered by Termux. [![Stars](https://img.shields.io/github/stars/shivrajtode/flashkit?style=flat-square)](https://github.com/shivrajtode/flashkit/stargazers)
+
 > [!WARNING]
 > **Beta testing phase.** Super Flasher Advanced is currently in beta.
 > It is tested on real hardware, but bugs are possible — please back up
@@ -146,13 +155,6 @@ scan the QR code below:
 
 [MIT](LICENSE) — see the LICENSE file. Bundled platform-tools binaries
 remain under the Apache License 2.0.
-
-## Related projects
-
-More flashing tools by the same developer:
-
-- **[FlashKit Desktop](https://github.com/shivrajtode/Flashkit-Desktop)** — Flash, sideload and rescue Android devices over USB from your Windows PC — one universal exe, no install. [![Stars](https://img.shields.io/github/stars/shivrajtode/Flashkit-Desktop?style=flat-square)](https://github.com/shivrajtode/Flashkit-Desktop/stargazers)
-- **[FlashKit (Termux)](https://github.com/shivrajtode/flashkit)** — Flash, sideload and rescue a second Android device over OTG from a rooted phone, powered by Termux. [![Stars](https://img.shields.io/github/stars/shivrajtode/flashkit?style=flat-square)](https://github.com/shivrajtode/flashkit/stargazers)
 
 <br>
 
