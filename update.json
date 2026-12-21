@@ -1,0 +1,9 @@
+{
+  "version": "1.0.2-beta",
+  "versionCode": 46,
+  "name": "Super Flasher Advanced v1.0.2-beta (Beta)",
+  "notes": "Beta testing phase. Please keep a backup and report any bugs.\n\nWhat's new in v1.0.2-beta:\n- Tools tab — all tools in one place: Firmware Extractor, Patch boot, Payload Inspector, Rescue Doctor, Connect phone on Wi-Fi, Backups and more\n- Firmware Extractor — paste a firmware/OTA link and extract only the partitions you pick (for example boot.img), saved to Download/SuperFlasher\n- Patch boot (root) — patch a boot.img with Magisk, APatch or FolkPatch directly in the app, then flash it\n- Connect phone on Wi-Fi — search, pair with code or QR, auto-reconnect, full-screen control, files, install apps, screenshot and logs\n- Shizuku (Beta) label\n- Crash fixes and optimisation, blur fixes, every screen opens from the top\n- Job popups and notifications no longer stay after the app is closed",
+  "apkUrl": "https://github.com/shivrajtode/Super-Flasher-Advanced/releases/download/v1.0.2-beta/SuperFlasherAdvanced-v1.0.2-beta.apk",
+  "apkSize": 38294883,
+  "pageUrl": "https://github.com/shivrajtode/Super-Flasher-Advanced/releases/tag/v1.0.2-beta"
+}
