@@ -42,7 +42,7 @@ private fun mb(bytes: Long): String =
     if (bytes <= 0) "0 MB" else String.format("%.1f MB", bytes / 1_000_000.0)
 
 /**
- * Checks GitHub Releases on launch (and on manual request from
+ * Checks for updates (raw update.json, Releases API fallback) on launch (and on manual request from
  * Settings). A newer version shows the update popup: version,
  * changelog, Update / Later. Update downloads the APK in-app with
  * progress, then opens the system installer. If the "Install unknown
@@ -64,12 +64,18 @@ fun UpdateChecker(showMessage: (String) -> Unit) {
     }
     LaunchedEffect(manualTick) {
         val manual = manualTick > 0
-        val found = withContext(Dispatchers.IO) { Updater.checkForUpdate(context) }
-        if (found != null) {
-            error = null
-            release = found
-        } else if (manual) {
-            showMessage("You are on the latest version (${Updater.currentVersion(context)})")
+        when (val result = withContext(Dispatchers.IO) { Updater.checkForUpdate(context) }) {
+            is Updater.CheckResult.UpdateAvailable -> {
+                error = null
+                release = result.release
+            }
+            Updater.CheckResult.UpToDate -> if (manual) {
+                showMessage("You are on the latest version (${Updater.currentVersion(context)})")
+            }
+            // Offline / rate-limited: never claim "latest version".
+            Updater.CheckResult.Failed -> if (manual) {
+                showMessage("Could not check for updates. Check your connection and try again.")
+            }
         }
     }
 

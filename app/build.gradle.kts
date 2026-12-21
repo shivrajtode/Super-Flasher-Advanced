@@ -16,8 +16,8 @@ android {
         applicationId = "com.shivrajtode.superflasher"
         minSdk = 26
         targetSdk = 34
-        versionCode = 46
-        versionName = "1.0.2-beta"
+        versionCode = 47
+        versionName = "1.0.3-beta"
     }
 
     signingConfigs {
