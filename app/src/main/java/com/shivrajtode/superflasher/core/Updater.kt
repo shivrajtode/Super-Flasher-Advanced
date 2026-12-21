@@ -9,11 +9,15 @@ import androidx.core.content.FileProvider
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
+import org.json.JSONArray
 import org.json.JSONObject
 
 /**
  * Inbuilt updates from the public GitHub repository's Releases.
- * On launch the app asks GitHub for the latest release; when its version
+ * The app is in beta testing, so releases are published as GitHub
+ * prereleases; the checker therefore reads the releases list (the
+ * "/releases/latest" endpoint excludes prereleases) and picks the
+ * newest version with an APK asset. When its version
  * is newer than the installed one, an update popup offers to download
  * the APK in-app (with progress) and hand it to the system installer.
  * Every release is signed with the same permanent key, so the update
@@ -21,7 +25,7 @@ import org.json.JSONObject
  */
 object Updater {
     const val REPO = "shivrajtode/Super-Flasher-Advanced"
-    private const val LATEST_API = "https://api.github.com/repos/$REPO/releases/latest"
+    private const val RELEASES_API = "https://api.github.com/repos/$REPO/releases?per_page=10"
 
     data class Release(
         val version: String,
@@ -52,9 +56,11 @@ object Updater {
         context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "0"
     } catch (e: Exception) { "0" }
 
-    /** Parse a GitHub "latest release" JSON payload. Null when no APK asset. */
-    fun parseRelease(json: String): Release? {
-        val root = JSONObject(json)
+    /** Parse a GitHub release JSON payload. Null when no APK asset. */
+    fun parseRelease(json: String): Release? = parseRelease(JSONObject(json))
+
+    fun parseRelease(root: JSONObject): Release? {
+        if (root.optBoolean("draft")) return null
         val tag = root.optString("tag_name").ifBlank { return null }
         val assets = root.optJSONArray("assets") ?: return null
         var apkUrl = ""; var apkSize = 0L
@@ -78,15 +84,29 @@ object Updater {
         )
     }
 
+    /**
+     * Parse the releases-list payload (includes beta prereleases) and
+     * return the newest release that carries an APK asset.
+     */
+    fun parseReleases(json: String): Release? {
+        val array = JSONArray(json)
+        var best: Release? = null
+        for (i in 0 until array.length()) {
+            val rel = array.optJSONObject(i)?.let { parseRelease(it) } ?: continue
+            if (best == null || compareVersions(rel.version, best.version) > 0) best = rel
+        }
+        return best
+    }
+
     /** Blocking network call; run on IO. Null on any failure (offline etc). */
     fun fetchLatest(): Release? = try {
-        val conn = (URL(LATEST_API).openConnection() as HttpURLConnection).apply {
+        val conn = (URL(RELEASES_API).openConnection() as HttpURLConnection).apply {
             connectTimeout = 10_000; readTimeout = 15_000
             setRequestProperty("Accept", "application/vnd.github+json")
             setRequestProperty("User-Agent", "SuperFlasherAdvanced")
         }
         if (conn.responseCode != 200) null
-        else parseRelease(conn.inputStream.bufferedReader().use { it.readText() })
+        else parseReleases(conn.inputStream.bufferedReader().use { it.readText() })
     } catch (e: Exception) { null }
 
     /** Latest release only when it is actually newer than the installed app. */
