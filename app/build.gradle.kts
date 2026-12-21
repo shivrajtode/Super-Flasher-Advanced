@@ -35,12 +35,18 @@ android {
         }
     }
 
+    // Permanent release signing when the keystore is present (local /
+    // private CI secrets). Public CI without secrets falls back to the
+    // default debug key so the build still runs.
+    val hasReleaseKey = file(
+        System.getenv("KEYSTORE_PATH") ?: "../private/release.keystore"
+    ).exists()
     buildTypes {
         debug {
-            signingConfig = signingConfigs.getByName("release")
+            if (hasReleaseKey) signingConfig = signingConfigs.getByName("release")
         }
         release {
-            signingConfig = signingConfigs.getByName("release")
+            if (hasReleaseKey) signingConfig = signingConfigs.getByName("release")
             isMinifyEnabled = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
