@@ -9,9 +9,16 @@
 <p align="center">
   <a href="https://github.com/shivrajtode/Super-Flasher-Advanced/releases/latest"><img src="https://img.shields.io/github/v/release/shivrajtode/Super-Flasher-Advanced?label=latest%20release" alt="Latest release"></a>
   <a href="https://github.com/shivrajtode/Super-Flasher-Advanced/releases"><img src="https://img.shields.io/github/downloads/shivrajtode/Super-Flasher-Advanced/total" alt="Downloads"></a>
+  <img src="https://img.shields.io/badge/status-beta-orange" alt="Beta">
   <img src="https://img.shields.io/badge/Android-8.0%2B-brightgreen" alt="Android 8.0+">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT license"></a>
 </p>
+
+> [!WARNING]
+> **Beta testing phase.** Super Flasher Advanced is currently in beta.
+> It is tested on real hardware, but bugs are possible — please back up
+> important data before flashing, use files made for your exact device,
+> and report any problems you find. Feedback is very welcome!
 
 Super Flasher Advanced turns one Android device into a portable flashing
 station for another. Connect the target with an OTG cable and sideload ROMs,
@@ -20,7 +27,7 @@ adb/fastboot commands — all from a clean, beginner-friendly interface.
 
 ## Download
 
-Get the APK from the [latest release](https://github.com/shivrajtode/Super-Flasher-Advanced/releases/latest).
+Get the APK from the [beta releases](https://github.com/shivrajtode/Super-Flasher-Advanced/releases) (published as prereleases while the app is in beta).
 The app updates itself: when a new version is published, an update popup
 appears in the app and the new APK downloads and installs inbuilt
 (**Settings → Check for updates** works any time).
