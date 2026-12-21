@@ -86,7 +86,10 @@ class ShizukuShellService() : Binder() {
                         if (killRequested) process.destroyForcibly()
                         process.waitFor()
                     }
-                } catch (e: Exception) {
+                } catch (e: Throwable) {
+                    // Kill races the output copy loop (InterruptedIO-
+                    // Exception on close): report exit -1, never crash
+                    // the shell service process.
                     killCurrent()
                     try {
                         File(outputPath).appendText("error: ${e.message ?: e.javaClass.simpleName}\n")

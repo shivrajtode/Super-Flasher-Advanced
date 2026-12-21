@@ -243,7 +243,7 @@ fun InAppFilePicker(
                     modifier = Modifier.fillMaxWidth(),
                 )
                 Spacer(Modifier.height(8.dp))
-                Row(Modifier.horizontalScroll(rememberScrollState())) {
+                Row(Modifier.horizontalScroll(rememberTopScrollState())) {
                     FilterChip(
                         selected = dir.absolutePath == root.absolutePath,
                         onClick = { navigateTo(root) },
@@ -322,7 +322,7 @@ fun InAppFilePicker(
                     },
                     modifier = Modifier.fillMaxSize(),
                 ) {
-                    FastScrollLazy { fsState -> LazyColumn(state = fsState, modifier = Modifier.fillMaxSize()) {
+                    FastScrollLazy(resetKey = dir.absolutePath + "|" + query + "|" + sort) { fsState -> LazyColumn(state = fsState, modifier = Modifier.fillMaxSize()) {
                         if (nav.loading) {
                             item(key = "__skeleton") { FolderSkeletonRows() }
                         } else if (files.isEmpty()) {

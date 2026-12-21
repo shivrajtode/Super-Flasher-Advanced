@@ -4,6 +4,10 @@ import android.content.Intent
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
 import android.os.Environment
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -39,6 +43,9 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -69,6 +76,7 @@ import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import com.shivrajtode.superflasher.core.TargetScreenGate
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.withContext
@@ -90,7 +98,7 @@ fun SafetyGateDialog(
         onDismissRequest = onDismiss,
         title = { Text(action) },
         text = {
-            Column(Modifier.verticalScroll(rememberScrollState())) {
+            Column(Modifier.verticalScroll(rememberTopScrollState())) {
                 if (file != null) {
                     Text("${file.name} (${fmtSize(file.length())})")
                 }
@@ -280,7 +288,7 @@ fun PayloadScreen(deps: AppDeps, onBack: () -> Unit) {
                     color = MaterialTheme.colorScheme.primary,
                 )
                 Spacer(Modifier.height(8.dp))
-                FastScrollLazy(Modifier.weight(1f)) { fsState -> LazyColumn(state = fsState, modifier = Modifier.fillMaxSize()) {
+                FastScrollLazy(Modifier.weight(1f), resetKey = sourceFile?.absolutePath) { fsState -> LazyColumn(state = fsState, modifier = Modifier.fillMaxSize()) {
                     items(m.partitions) { part ->
                         ListItem(
                             leadingContent = {
@@ -354,18 +362,359 @@ fun PayloadScreen(deps: AppDeps, onBack: () -> Unit) {
     }
 }
 
-// ---------- Wireless ADB ----------
+// ---------- Wireless ADB (connect on Wi-Fi, no cable) ----------
+
+/** QR bitmap for pairing payload; null on any failure (never crash). */
+private fun qrBitmap(payload: String, sizePx: Int = 720): android.graphics.Bitmap? =
+    try {
+        val matrix = com.google.zxing.qrcode.QRCodeWriter().encode(
+            payload, com.google.zxing.BarcodeFormat.QR_CODE, sizePx, sizePx,
+            mapOf(com.google.zxing.EncodeHintType.MARGIN to 2),
+        )
+        val bmp = android.graphics.Bitmap.createBitmap(
+            sizePx, sizePx, android.graphics.Bitmap.Config.ARGB_8888)
+        for (x in 0 until sizePx) for (y in 0 until sizePx) {
+            bmp.setPixel(x, y,
+                if (matrix[x, y]) android.graphics.Color.BLACK
+                else android.graphics.Color.WHITE)
+        }
+        bmp
+    } catch (_: Throwable) { null }
+
+private data class PanelAction(
+    val title: String,
+    val subtitle: String,
+    val iconRes: Int,
+    val id: String,
+)
+
+
+/** One clean arrow section: tap title, only this section opens. */
+@Composable
+fun ArrowSection(
+    title: String, subtitle: String, expanded: Boolean,
+    onToggle: () -> Unit, content: @Composable () -> Unit,
+) {
+    Card(
+        Modifier.fillMaxWidth().padding(bottom = 10.dp),
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+    ) {
+        Column(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
+            Row(
+                Modifier.fillMaxWidth().clickable { onToggle() }
+                    .padding(vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(title, fontWeight = FontWeight.SemiBold,
+                        style = MaterialTheme.typography.titleMedium)
+                    Text(subtitle, style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Icon(
+                    if (expanded) Icons.Filled.KeyboardArrowUp
+                    else Icons.Filled.KeyboardArrowDown,
+                    contentDescription = if (expanded) "Close section" else "Open section",
+                )
+            }
+            AnimatedVisibility(visible = expanded) {
+                Column(Modifier.padding(bottom = 14.dp)) { content() }
+            }
+        }
+    }
+}
 
 @Composable
-fun WirelessScreen(deps: AppDeps, onBack: () -> Unit) {
+fun WirelessScreen(
+    deps: AppDeps,
+    onBack: () -> Unit,
+    onOpenTool: (String) -> Unit = {},
+    onOpenTab: (Int) -> Unit = {},
+) {
     val context = LocalContext.current
-    var host by remember { mutableStateOf("") }
-    var port by remember { mutableStateOf("5555") }
+    val scope = rememberCoroutineScope()
+    val saved = remember { deps.engine.savedWirelessEndpoint() }
+    val pairedHost = remember { deps.engine.pairedWirelessHost() }
+    var host by remember { mutableStateOf(saved?.first ?: pairedHost ?: "") }
+    var port by remember { mutableStateOf(saved?.second?.toString() ?: "") }
+    var pairHost by remember { mutableStateOf(saved?.first ?: pairedHost ?: "") }
+    var pairPort by remember { mutableStateOf("") }
+    var pairCode by remember { mutableStateOf("") }
     var discovered by remember { mutableStateOf<List<String>>(emptyList()) }
+    var pairingEndpoints by remember { mutableStateOf<Map<String, Int>>(emptyMap()) }
+    val wirelessScroll = rememberTopScrollState() // vc46: fresh entry = top
     var discovering by remember { mutableStateOf(false) }
 
+    // Connected state is live: pairing/connect/disconnect and the
+    // control panel all read this, refreshed every 2 seconds.
+    var connected by remember { mutableStateOf(deps.engine.wirelessConnected) }
+    var connectedLabel by remember { mutableStateOf(deps.engine.wirelessLabel()) }
+    fun refreshConnected() {
+        connected = deps.engine.wirelessConnected
+        connectedLabel = deps.engine.wirelessLabel()
+        if (connected) {
+            deps.engine.savedWirelessEndpoint()?.let { (h, p) ->
+                host = h; port = p.toString(); pairHost = h
+            }
+        } else {
+            deps.engine.pairedWirelessHost()?.let { h ->
+                if (host.isBlank()) host = h
+                if (pairHost.isBlank()) pairHost = h
+            }
+        }
+    }
+    var wasConnected by remember { mutableStateOf(deps.engine.wirelessConnected) }
+    LaunchedEffect(connected) {
+        // vc45: panel must start from the TOP when phone connects.
+        if (connected && !wasConnected) {
+            UiMemory.scroll["wireless"] = 0
+            runCatching { wirelessScroll.animateScrollTo(0) }
+        }
+        wasConnected = connected
+    }
+    LaunchedEffect(Unit) {
+        while (true) {
+            refreshConnected()
+            kotlinx.coroutines.delay(2_000)
+        }
+    }
+
+    // QR pairing: this app shows the QR, the other phone scans it.
+    // Cancel is a real flag + coroutine cancel: the engine kills the
+    // adb process and stops waiting immediately (vc42 stuck loading).
+    var qrPairing by remember {
+        mutableStateOf(com.shivrajtode.superflasher.core.WirelessPairing.newQrPairing())
+    }
+    var qrStatus by remember { mutableStateOf<String?>(null) }
+    var qrWaiting by remember { mutableStateOf(false) }
+    var qrJob by remember { mutableStateOf<Job?>(null) }
+    val qrCancel = remember { java.util.concurrent.atomic.AtomicBoolean(false) }
+    val qrImage = remember(qrPairing) { qrBitmap(qrPairing.payload) }
+
+    // Pairing-code flow also runs here (not a job popup) so Cancel
+    // works and the IP pre-fills for the connect step.
+    var codeStatus by remember { mutableStateOf<String?>(null) }
+    var codeWaiting by remember { mutableStateOf(false) }
+    var codeJob by remember { mutableStateOf<Job?>(null) }
+    val codeCancel = remember { java.util.concurrent.atomic.AtomicBoolean(false) }
+
+    var connectStatus by remember { mutableStateOf<String?>(null) }
+    var connecting by remember { mutableStateOf(false) }
+    var connectJob by remember { mutableStateOf<Job?>(null) }
+    val connectCancel = remember { java.util.concurrent.atomic.AtomicBoolean(false) }
+
+    var showPairing by remember { mutableStateOf(!deps.engine.wirelessConnected) }
+    LaunchedEffect(Unit) {
+        // Auto-reconnect saved phone on open: no QR, no code again.
+        if (!deps.engine.wirelessConnected) {
+            deps.engine.savedWirelessEndpoint()?.let { (h, p) ->
+                connectStatus = "Reconnecting to your saved phone…"
+                scope.launch(Dispatchers.IO) {
+                    runCatching {
+                        deps.engine.wirelessConnect(JobContext(deps.jobs), h, p)
+                    }
+                    withContext(Dispatchers.Main) {
+                        refreshConnected()
+                        if (deps.engine.wirelessConnected) {
+                            showPairing = false
+                            connectStatus = null
+                        } else {
+                            connectStatus = "Saved phone not reached. " +
+                                "Tap Search for phones below."
+                        }
+                    }
+                }
+            }
+        }
+    }
+    var openSection by remember { mutableStateOf(UiMemory.wirelessOpenSection) }
+    var panelSection by remember { mutableStateOf(UiMemory.wirelessPanelSection) }
+    fun toggleSection(id: String) {
+        openSection = if (openSection == id) null else id
+        UiMemory.wirelessOpenSection = openSection
+    }
+    fun togglePanel(id: String) {
+        panelSection = if (panelSection == id) null else id
+        UiMemory.wirelessPanelSection = panelSection
+    }
+    var showScreen by remember { mutableStateOf(false) }
+    var pickerFor by remember { mutableStateOf<String?>(null) } // push / install
+    var pullPath by remember { mutableStateOf("/sdcard/Download/") }
+    var showPull by remember { mutableStateOf(false) }
+    var confirmReboot by remember { mutableStateOf(false) }
+
     DisposableEffect(Unit) {
-        onDispose { }
+        onDispose {
+            qrCancel.set(true); qrJob?.cancel()
+            codeCancel.set(true); codeJob?.cancel()
+            connectCancel.set(true); connectJob?.cancel()
+        }
+    }
+
+    fun startQrPairing() {
+        if (qrWaiting) return
+        qrCancel.set(false)
+        qrWaiting = true
+        qrStatus = "Waiting for the other phone to scan the QR code…"
+        val pairing = qrPairing
+        qrJob = scope.launch(Dispatchers.IO) {
+            try {
+                val result = deps.engine.wirelessPairWithQr(
+                    JobContext(deps.jobs), pairing,
+                    cancelled = { qrCancel.get() || !isActive },
+                    onStatus = { msg -> scope.launch(Dispatchers.Main) { qrStatus = msg } },
+                )
+                withContext(Dispatchers.Main) {
+                    qrWaiting = false
+                    qrStatus = result
+                    refreshConnected()
+                    if (deps.engine.wirelessConnected) {
+                        showPairing = false
+                        deps.showMessage("Phone connected on Wi-Fi")
+                    }
+                }
+            } catch (e: Throwable) {
+                withContext(Dispatchers.Main) {
+                    qrWaiting = false
+                    qrStatus = if (qrCancel.get() ||
+                        e is kotlinx.coroutines.CancellationException ||
+                        e is com.shivrajtode.superflasher.core.JobCancelledException) {
+                        "Cancelled. Tap \"Start QR pairing\" to try again."
+                    } else {
+                        e.message ?: "QR pairing did not work. Try the 6-digit code below."
+                    }
+                    qrPairing =
+                        com.shivrajtode.superflasher.core.WirelessPairing.newQrPairing()
+                    refreshConnected()
+                }
+            }
+        }
+    }
+
+    fun startCodePairing() {
+        if (codeWaiting) return
+        codeCancel.set(false)
+        codeWaiting = true
+        codeStatus = "Pairing… keep the pairing screen open on the other phone."
+        val h = pairHost; val p = pairPort.toIntOrNull() ?: 0; val c = pairCode
+        codeJob = scope.launch(Dispatchers.IO) {
+            try {
+                val result = deps.engine.wirelessPairWithCode(
+                    JobContext(deps.jobs), h, p, c,
+                    cancelled = { codeCancel.get() || !isActive },
+                    onStatus = { msg -> scope.launch(Dispatchers.Main) { codeStatus = msg } },
+                )
+                withContext(Dispatchers.Main) {
+                    codeWaiting = false
+                    codeStatus = result
+                    refreshConnected()
+                    if (deps.engine.wirelessConnected) {
+                        showPairing = false
+                        deps.showMessage("Phone connected on Wi-Fi")
+                    } else {
+                        // Paired, connect port still needed: IP is filled.
+                        host = deps.engine.pairedWirelessHost() ?: h
+                        connectStatus =
+                            "Paired! Now type the connect port from the other " +
+                                "phone's Wireless debugging screen and tap Connect."
+                    }
+                }
+            } catch (e: Throwable) {
+                withContext(Dispatchers.Main) {
+                    codeWaiting = false
+                    codeStatus = if (codeCancel.get() ||
+                        e is kotlinx.coroutines.CancellationException ||
+                        e is com.shivrajtode.superflasher.core.JobCancelledException) {
+                        "Cancelled. You can try again."
+                    } else {
+                        e.message ?: "Pairing did not work. Get a fresh code and try again."
+                    }
+                    refreshConnected()
+                }
+            }
+        }
+    }
+
+    fun startConnect() {
+        if (connecting) return
+        connectCancel.set(false)
+        connecting = true
+        connectStatus = "Connecting…"
+        val h = host; val p = port.toIntOrNull() ?: 0
+        connectJob = scope.launch(Dispatchers.IO) {
+            try {
+                val result = deps.engine.wirelessConnect(
+                    JobContext(deps.jobs), h, p,
+                    cancelled = { connectCancel.get() || !isActive },
+                )
+                withContext(Dispatchers.Main) {
+                    connecting = false
+                    connectStatus = result
+                    refreshConnected()
+                    if (deps.engine.wirelessConnected) {
+                        showPairing = false
+                        deps.showMessage("Phone connected on Wi-Fi")
+                    }
+                }
+            } catch (e: Throwable) {
+                withContext(Dispatchers.Main) {
+                    connecting = false
+                    connectStatus = if (connectCancel.get() ||
+                        e is kotlinx.coroutines.CancellationException ||
+                        e is com.shivrajtode.superflasher.core.JobCancelledException) {
+                        "Cancelled. You can tap Connect again."
+                    } else {
+                        e.message ?: "Could not connect. Check the IP and port."
+                    }
+                    refreshConnected()
+                }
+            }
+        }
+    }
+
+    fun startConnectTo(h: String, p: Int) {
+        host = h; port = p.toString(); pairHost = h
+        if (connecting) return
+        connectCancel.set(false); connecting = true
+        connectStatus = "Connecting to $h…"
+        connectJob = scope.launch(Dispatchers.IO) {
+            try {
+                val result = deps.engine.wirelessConnect(
+                    JobContext(deps.jobs), h, p,
+                    cancelled = { connectCancel.get() || !isActive })
+                withContext(Dispatchers.Main) {
+                    connecting = false; connectStatus = result; refreshConnected()
+                    if (deps.engine.wirelessConnected) {
+                        showPairing = false
+                        deps.showMessage("Phone connected on Wi-Fi")
+                    }
+                }
+            } catch (e: Throwable) {
+                // Not paired yet? No QR needed: find pairing service,
+                // pre-fill IP+port, ask ONLY the 6-digit code.
+                val pairingPort = pairingEndpoints[h] ?: runCatching {
+                    deps.engine.discoverPairingEndpoint(h)?.second
+                }.getOrNull()
+                withContext(Dispatchers.Main) {
+                    connecting = false
+                    if (pairingPort != null && !connectCancel.get()) {
+                        pairHost = h; pairPort = pairingPort.toString()
+                        openSection = "code"; UiMemory.wirelessOpenSection = "code"
+                        codeStatus = "This phone is not paired yet. No QR " +
+                            "scan needed: on the other phone open Wireless " +
+                            "debugging > Pair device with pairing code, " +
+                            "then type only the 6-digit code here."
+                        connectStatus = codeStatus
+                    } else {
+                        connectStatus = if (connectCancel.get()) "Cancelled."
+                        else (e.message ?: "Could not connect. Use the 6-digit code below.")
+                    }
+                    refreshConnected()
+                }
+            }
+        }
     }
 
     fun discover() {
@@ -374,10 +723,29 @@ fun WirelessScreen(deps: AppDeps, onBack: () -> Unit) {
         val nsd = context.getSystemService(android.content.Context.NSD_SERVICE) as? NsdManager
         if (nsd == null) {
             discovering = false
-            deps.showMessage("mDNS not available on this phone")
+            deps.showMessage("Phone search is not available on this phone")
             return
         }
         val found = mutableSetOf<String>()
+        val pairFound = mutableMapOf<String, Int>()
+        val pairListener = object : NsdManager.DiscoveryListener {
+            override fun onDiscoveryStarted(type: String) {}
+            override fun onDiscoveryStopped(type: String) {}
+            override fun onStartDiscoveryFailed(type: String, errorCode: Int) {}
+            override fun onStopDiscoveryFailed(type: String, errorCode: Int) {}
+            override fun onServiceLost(info: NsdServiceInfo) {}
+            override fun onServiceFound(info: NsdServiceInfo) {
+                @Suppress("DEPRECATION")
+                nsd.resolveService(info, object : NsdManager.ResolveListener {
+                    override fun onResolveFailed(info: NsdServiceInfo, errorCode: Int) {}
+                    override fun onServiceResolved(resolved: NsdServiceInfo) {
+                        val addr = resolved.host?.hostAddress ?: return
+                        pairFound[addr] = resolved.port
+                        pairingEndpoints = pairFound.toMap()
+                    }
+                })
+            }
+        }
         val listener = object : NsdManager.DiscoveryListener {
             override fun onDiscoveryStarted(type: String) {}
             override fun onDiscoveryStopped(type: String) {}
@@ -400,22 +768,46 @@ fun WirelessScreen(deps: AppDeps, onBack: () -> Unit) {
         }
         try {
             nsd.discoverServices("_adb-tls-connect._tcp", NsdManager.PROTOCOL_DNS_SD, listener)
-            nsd.discoverServices("_adb._tcp", NsdManager.PROTOCOL_DNS_SD, listener)
+            runCatching { nsd.discoverServices("_adb-tls-pairing._tcp",
+                NsdManager.PROTOCOL_DNS_SD, pairListener) }
         } catch (e: Exception) {
             discovering = false
-            deps.showMessage("Discovery failed: ${e.message}")
+            deps.showMessage("Search failed: ${e.message}")
         }
         android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
             try { nsd.stopServiceDiscovery(listener) } catch (e: Exception) { /* ignore */ }
+            try { nsd.stopServiceDiscovery(pairListener) } catch (e: Exception) { /* ignore */ }
             discovering = false
         }, 8000)
     }
 
-    FastScrollColumn(Modifier.fillMaxSize()) { Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 130.dp)) {
-        ScreenHeader("Wireless ADB", onBack)
+    fun panelAction(id: String) {
+        try {
+            when (id) {
+                "screen" -> showScreen = !showScreen
+                "files" -> onOpenTab(1)
+                "logs" -> onOpenTool("logcat")
+                "console" -> onOpenTab(4)
+                "push" -> pickerFor = "push"
+                "install" -> pickerFor = "install"
+                "pull" -> showPull = true
+                "screenshot" -> deps.jobs.run("Take screenshot") { ctx ->
+                    val file = deps.engine.targetScreenshot(ctx)
+                    "Screenshot saved in Download/SuperFlasher/screenshots " +
+                        "(${file.name}) on this phone."
+                }
+                "reboot" -> confirmReboot = true
+            }
+        } catch (e: Throwable) {
+            deps.showMessage("Could not open: ${e.message}")
+        }
+    }
+
+    FastScrollColumn(Modifier.fillMaxSize(), state = wirelessScroll) { Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 130.dp)) {
+        ScreenHeader("Connect phone on Wi-Fi", onBack)
         Text(
-            "Connect over Wi-Fi for Files, Install, Console, App Manager and Logcat. " +
-                "Sideload and flashing still need a USB cable.",
+            "Use the other phone without a cable. Both phones must be on " +
+                "the same Wi-Fi. Installing a ROM still needs a USB cable.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -424,78 +816,551 @@ fun WirelessScreen(deps: AppDeps, onBack: () -> Unit) {
             Modifier.fillMaxWidth(),
             shape = MaterialTheme.shapes.large,
             colors = CardDefaults.cardColors(
-                containerColor = if (deps.engine.wirelessConnected) {
+                containerColor = if (connected) {
                     MaterialTheme.colorScheme.primaryContainer
                 } else {
                     MaterialTheme.colorScheme.surfaceContainerLow
                 },
             ),
         ) {
+            Column(Modifier.padding(16.dp)) {
+                Text(
+                    if (connected) connectedLabel else "No phone connected on Wi-Fi yet.",
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                    if (connected) {
+                        "Use the options below to control the phone."
+                    } else {
+                        "Pair once below. After that, just tap Connect."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (connected) {
+                    Spacer(Modifier.height(10.dp))
+                    OutlinedButton(
+                        onClick = {
+                            deps.showMessage(deps.engine.wirelessDisconnect())
+                            showScreen = false
+                            showPairing = true
+                            refreshConnected()
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text("Disconnect this phone") }
+                }
+            }
+        }
+
+        // ---- Control panel: clean arrow sections, one open ----
+        if (connected) {
+            Spacer(Modifier.height(20.dp))
+            Text("What do you want to do?",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold)
+            Text("Tap an option. Only that one opens.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Spacer(Modifier.height(10.dp))
+            val actions = listOf(
+                PanelAction("See phone screen", "Watch, tap, swipe and press-and-hold",
+                    R.drawable.ic_phone, "screen"),
+                PanelAction("Buttons on the other phone", "Volume, power, back, home",
+                    R.drawable.ic_phone, "keys"),
+                PanelAction("Files on phone", "Open, copy and delete files",
+                    R.drawable.ic_folder, "files"),
+                PanelAction("Send file to phone", "Copy a file from here to there",
+                    R.drawable.ic_storage, "push"),
+                PanelAction("Take file from phone", "Copy a file from there to here",
+                    R.drawable.ic_storage, "pull"),
+                PanelAction("Install app", "APK file, or apps installed on this tablet",
+                    R.drawable.ic_apk, "install"),
+                PanelAction("Take screenshot", "Save a picture of its screen",
+                    R.drawable.ic_image, "screenshot"),
+                PanelAction("See phone logs", "Live messages from the phone",
+                    R.drawable.ic_text, "logs"),
+                PanelAction("Type commands", "Advanced: adb commands",
+                    R.drawable.ic_terminal, "console"),
+                PanelAction("Restart phone", "Turn it off and on again",
+                    R.drawable.ic_usb, "reboot"),
+            )
+            actions.forEach { action ->
+                ArrowSection(action.title, action.subtitle,
+                    expanded = panelSection == action.id,
+                    onToggle = { togglePanel(action.id) }) {
+                    when (action.id) {
+                        "screen" -> {
+                            if (!showScreen) {
+                                Button(onClick = { showScreen = true },
+                                    modifier = Modifier.fillMaxWidth().height(52.dp)) {
+                                    Text("Start screen view")
+                                }
+                                Text("Tap, swipe and press-and-hold on the picture control the phone.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            } else {
+                                WirelessScreenView(deps) { showScreen = false }
+                            }
+                        }
+                        "keys" -> WirelessKeyRow(deps)
+                        "install" -> {
+                            Button(onClick = { pickerFor = "install" },
+                                modifier = Modifier.fillMaxWidth().height(52.dp)) {
+                                Text("Install APK file")
+                            }
+                            Spacer(Modifier.height(8.dp))
+                            OutlinedButton(onClick = { pickerFor = "installed" },
+                                modifier = Modifier.fillMaxWidth().height(52.dp)) {
+                                Text("From apps installed on this tablet")
+                            }
+                        }
+                        else -> Button(onClick = { panelAction(action.id) },
+                            modifier = Modifier.fillMaxWidth().height(52.dp)) {
+                            Text("Open: " + action.title)
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(6.dp))
+            OutlinedButton(
+                onClick = { showPairing = !showPairing },
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(if (showPairing) "Hide pairing options"
+                     else "Pair a different phone")
+            }
+        }
+
+        if (!connected || showPairing) {
+            Spacer(Modifier.height(20.dp))
+            Text("Connect without QR scan",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold)
+            Text("Search is easiest. QR scan is optional, at the end.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Spacer(Modifier.height(10.dp))
+
+            // 1) Search for phones FIRST (Shiva order, proven route)
+            ArrowSection("1. Search for phones (easiest)",
+                "Find the phone on this Wi-Fi and tap it",
+                expanded = openSection == "search",
+                onToggle = { toggleSection("search") }) {
+                Text(
+                    "Steps:\n" +
+                    "1. Other phone: Developer options > Wireless debugging ON.\n" +
+                    "2. Both phones on the same Wi-Fi.\n" +
+                    "3. Tap Search below.\n" +
+                    "4. Tap your phone in the list. It connects by itself.\n" +
+                    "First time only: if it asks, type the 6-digit code " +
+                    "shown on the other phone. No QR scan needed. " +
+                    "After pairing once, it connects by itself.",
+                    style = MaterialTheme.typography.bodyMedium)
+                Spacer(Modifier.height(10.dp))
+                Button(onClick = { discover() }, enabled = !discovering,
+                    modifier = Modifier.fillMaxWidth().height(52.dp)) {
+                    Text(if (discovering) "Searching…" else "Search for phones")
+                }
+                if (connecting) {
+                    Spacer(Modifier.height(8.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
+                        Spacer(Modifier.width(10.dp))
+                        Text(connectStatus ?: "Connecting…")
+                    }
+                } else connectStatus?.let {
+                    Spacer(Modifier.height(8.dp)); Text(it)
+                }
+                discovered.forEach { endpoint ->
+                    ListItem(
+                        headlineContent = { Text(endpoint, fontFamily = FontFamily.Monospace) },
+                        supportingContent = { Text("Tap to connect to this phone") },
+                        modifier = Modifier.clickable {
+                            startConnectTo(
+                                endpoint.substringBeforeLast(':'),
+                                endpoint.substringAfterLast(':').toIntOrNull() ?: 0)
+                        },
+                    )
+                }
+                if (!discovering && discovered.isEmpty()) {
+                    Spacer(Modifier.height(6.dp))
+                    Text("No phone found yet. Check Wireless debugging is ON " +
+                        "on the other phone and both are on the same Wi-Fi.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+
+            ArrowSection("2. Pair with 6-digit code (no QR needed)",
+                "Type the code shown on the other phone",
+                expanded = openSection == "code",
+                onToggle = { toggleSection("code") }) {
             Text(
-                if (deps.engine.wirelessConnected) "Wireless ADB is connected."
-                else "Not connected over Wi-Fi.",
-                Modifier.padding(16.dp),
-                fontWeight = FontWeight.SemiBold,
+                "On the other phone: Wireless debugging > Pair device with " +
+                    "pairing code. It shows an IP address, a pairing port and " +
+                    "a 6-digit code. Type all three here quickly — the code " +
+                    "stops working after a short time.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(10.dp))
+            OutlinedTextField(
+                pairHost, { pairHost = it.trim() },
+                label = { Text("IP address of the other phone") },
+                placeholder = { Text("Example: 192.168.1.10") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(Modifier.height(8.dp))
+            Row(Modifier.fillMaxWidth()) {
+                OutlinedTextField(
+                    pairPort, { pairPort = it.filter { c -> c.isDigit() } },
+                    label = { Text("Pairing port") },
+                    placeholder = { Text("Example: 40349") },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f),
+                )
+                Spacer(Modifier.width(8.dp))
+                OutlinedTextField(
+                    pairCode, { pairCode = it.filter { c -> c.isDigit() }.take(6) },
+                    label = { Text("6-digit code") },
+                    placeholder = { Text("Example: 123456") },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            codeStatus?.let {
+                Spacer(Modifier.height(8.dp))
+                Text(it, style = MaterialTheme.typography.bodyMedium)
+            }
+            Spacer(Modifier.height(12.dp))
+            if (codeWaiting) {
+                Button(
+                    onClick = {
+                        codeCancel.set(true)
+                        codeJob?.cancel()
+                        codeWaiting = false
+                        codeStatus = "Cancelled. You can try again."
+                    },
+                    modifier = Modifier.fillMaxWidth().height(52.dp),
+                ) { Text("Cancel") }
+            } else {
+                Button(
+                    enabled = pairHost.isNotBlank() && pairPort.isNotBlank() &&
+                        pairCode.length == 6,
+                    onClick = { startCodePairing() },
+                    modifier = Modifier.fillMaxWidth().height(52.dp),
+                ) { Text("Pair") }
+            }
+
+            }
+
+            ArrowSection("3. Connect by typing IP and port",
+                "After pairing once, just connect",
+                expanded = openSection == "manual",
+                onToggle = { toggleSection("manual") }) {
+            Text(
+                "After pairing once, just connect. Type the IP address and " +
+                    "connect port shown on the other phone's Wireless " +
+                    "debugging screen. The connect port is different from " +
+                    "the pairing port.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(10.dp))
+            OutlinedTextField(
+                host, { host = it.trim() },
+                label = { Text("IP address of the other phone") },
+                placeholder = { Text("Example: 192.168.1.10") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(Modifier.height(8.dp))
+            OutlinedTextField(
+                port, { port = it.filter { c -> c.isDigit() } },
+                label = { Text("Connect port") },
+                placeholder = { Text("Port from Wireless debugging screen") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            connectStatus?.let {
+                Spacer(Modifier.height(8.dp))
+                Text(it, style = MaterialTheme.typography.bodyMedium)
+            }
+            Spacer(Modifier.height(12.dp))
+            if (connecting) {
+                Button(
+                    onClick = {
+                        connectCancel.set(true)
+                        connectJob?.cancel()
+                        connecting = false
+                        connectStatus = "Cancelled. You can tap Connect again."
+                    },
+                    modifier = Modifier.fillMaxWidth().height(52.dp),
+                ) { Text("Cancel") }
+            } else {
+                Button(
+                    enabled = host.isNotBlank() && port.isNotBlank(),
+                    onClick = { startConnect() },
+                    modifier = Modifier.fillMaxWidth().height(52.dp),
+                ) { Text(if (saved != null) "Connect (saved phone)" else "Connect") }
+            }
+            }
+            ArrowSection("4. Pair with QR code (optional)",
+                "Other phone scans the QR on this screen",
+                expanded = openSection == "qr",
+                onToggle = { toggleSection("qr") }) {
+            Text(
+                "On the other phone: Developer options > Wireless debugging ON > " +
+                    "Pair device with QR code. Then scan the QR code below with " +
+                    "that phone. Tap \"Start QR pairing\" first.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(10.dp))
+            if (qrImage != null) {
+                Card(
+                    Modifier.align(Alignment.CenterHorizontally),
+                    shape = MaterialTheme.shapes.large,
+                    colors = CardDefaults.cardColors(
+                        containerColor = androidx.compose.ui.graphics.Color.White),
+                ) {
+                    Image(
+                        bitmap = qrImage.asImageBitmap(),
+                        contentDescription = "QR code for pairing",
+                        modifier = Modifier.size(240.dp).padding(12.dp),
+                        contentScale = ContentScale.Fit,
+                    )
+                }
+            }
+            qrStatus?.let {
+                Spacer(Modifier.height(8.dp))
+                Text(it, style = MaterialTheme.typography.bodyMedium)
+            }
+            Spacer(Modifier.height(10.dp))
+            if (qrWaiting) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
+                    Spacer(Modifier.width(10.dp))
+                    Text("Waiting…", style = MaterialTheme.typography.bodyMedium)
+                }
+                Spacer(Modifier.height(8.dp))
+                Button(
+                    onClick = {
+                        // Immediate feedback + real cancel of the wait.
+                        qrCancel.set(true)
+                        qrJob?.cancel()
+                        qrWaiting = false
+                        qrStatus = "Cancelled. Tap \"Start QR pairing\" to try again."
+                        qrPairing = com.shivrajtode.superflasher.core.WirelessPairing
+                            .newQrPairing()
+                    },
+                    modifier = Modifier.fillMaxWidth().height(52.dp),
+                ) { Text("Cancel") }
+            } else {
+                Button(
+                    onClick = { startQrPairing() },
+                    modifier = Modifier.fillMaxWidth().height(52.dp),
+                ) { Text("Start QR pairing") }
+                Spacer(Modifier.height(8.dp))
+                OutlinedButton(
+                    onClick = {
+                        qrPairing =
+                            com.shivrajtode.superflasher.core.WirelessPairing.newQrPairing()
+                        qrStatus = null
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text("New QR code") }
+            }
+
+            }
+
+            Spacer(Modifier.height(8.dp))
+            Text(
+                "Pairing is saved in this app, so next time only Search " +
+                    "or Connect is needed. If the other phone forgets this " +
+                    "app, pair again with QR or the 6-digit code.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        Spacer(Modifier.height(14.dp))
-        OutlinedTextField(
-            host, { host = it.trim() },
-            label = { Text("Target IP address") },
-            placeholder = { Text("192.168.1.10") },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
-        )
-        Spacer(Modifier.height(8.dp))
-        OutlinedTextField(
-            port, { port = it.filter { c -> c.isDigit() } },
-            label = { Text("Connect port") },
-            placeholder = { Text("5555 or port from Wireless debugging screen") },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
-        )
-        Spacer(Modifier.height(12.dp))
-        Button(
-            enabled = host.isNotBlank() && port.isNotBlank(),
-            onClick = {
-                val h = host
-                val p = port.toIntOrNull() ?: 5555
-                deps.jobs.run("Wireless ADB connect") { ctx -> deps.engine.wirelessConnect(ctx, h, p) }
-            },
-            modifier = Modifier.fillMaxWidth().height(52.dp),
-        ) { Text("Connect") }
-        Spacer(Modifier.height(8.dp))
-        OutlinedButton(
-            onClick = { deps.showMessage(deps.engine.wirelessDisconnect()) },
-            modifier = Modifier.fillMaxWidth(),
-        ) { Text("Disconnect wireless") }
-        Spacer(Modifier.height(16.dp))
-        Text("Find on this Wi-Fi", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-        Spacer(Modifier.height(8.dp))
-        OutlinedButton(onClick = { discover() }, modifier = Modifier.fillMaxWidth()) {
-            Text(if (discovering) "Searching…" else "Search mDNS devices")
-        }
-        discovered.forEach { endpoint ->
-            ListItem(
-                headlineContent = { Text(endpoint, fontFamily = FontFamily.Monospace) },
-                supportingContent = { Text("Tap to fill IP and port") },
-                modifier = Modifier.clickable {
-                    host = endpoint.substringBeforeLast(':')
-                    port = endpoint.substringAfterLast(':')
-                },
-            )
-        }
-        Spacer(Modifier.height(16.dp))
-        Text(
-            "How: target Developer options > Wireless debugging ON, same Wi-Fi. " +
-                "Enter the IP:port shown there. If this app's key is not trusted yet, " +
-                "connect once by USB and tap Allow, or pair from a computer first — " +
-                "pairing-code pairing inside the app is not supported yet.",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
     } }
+
+    // Send file / install app pickers (real jobs on the connected phone).
+    if (pickerFor == "push") {
+        InAppFilePicker("Pick a file to send", emptyList(),
+            onDismiss = { pickerFor = null }) { file ->
+            pickerFor = null
+            deps.jobs.run("Send file to phone") { ctx ->
+                deps.engine.targetPush(ctx, file, "/sdcard/Download") +
+                    "\nThe file is now in the Download folder of the other phone."
+            }
+        }
+    }
+    if (pickerFor == "installed") {
+        InstalledAppsPicker(
+            onDismiss = { pickerFor = null },
+            onInstall = { apps ->
+                pickerFor = null
+                deps.jobs.run(
+                    if (apps.size == 1) "Install ${apps[0].name}"
+                    else "Install ${apps.size} apps") { ctx ->
+                    val done = mutableListOf<String>()
+                    val failed = mutableListOf<Pair<String, String>>()
+                    apps.forEach { app ->
+                        ctx.checkCancelled()
+                        try {
+                            val files = com.shivrajtode.superflasher.core.InstalledApps
+                                .extractToCache(context, app,
+                                    progress = { d, t -> ctx.progress(d, t, "Extracting ${app.name}") },
+                                    cancelled = { ctx.cancelled() })
+                            deps.engine.installApks(ctx, files, "-r", app.name)
+                            done += app.name
+                        } catch (e: com.shivrajtode.superflasher.core.JobCancelledException) {
+                            throw e
+                        } catch (e: Exception) {
+                            failed += app.name to (e.message ?: "failed")
+                        }
+                    }
+                    val summary = com.shivrajtode.superflasher.core.MultiInstall
+                        .summary(done, failed)
+                    if (failed.isNotEmpty()) throw IllegalStateException(summary)
+                    summary
+                }
+            },
+        )
+    }
+    if (pickerFor == "install") {
+        InAppFilePicker("Pick an APK file to install", listOf(".apk"),
+            onDismiss = { pickerFor = null }) { file ->
+            pickerFor = null
+            deps.jobs.run("Install app on phone") { ctx ->
+                deps.engine.installApk(ctx, file)
+            }
+        }
+    }
+    if (showPull) {
+        AlertDialog(
+            onDismissRequest = { showPull = false },
+            title = { Text("Take a file from the phone") },
+            text = {
+                Column {
+                    Text(
+                        "Type the file's place on the other phone. " +
+                            "Example: /sdcard/Download/photo.jpg\n" +
+                            "Tip: \"Files on phone\" is easier — open the " +
+                            "folder and copy from there.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    OutlinedTextField(
+                        pullPath, { pullPath = it },
+                        label = { Text("File place on the other phone") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = pullPath.trim().length > 1 && !pullPath.trim().endsWith("/"),
+                    onClick = {
+                        val remote = pullPath.trim()
+                        showPull = false
+                        deps.jobs.run("Take file from phone") { ctx ->
+                            val name = remote.substringAfterLast('/')
+                            val dest = java.io.File(
+                                android.os.Environment.getExternalStorageDirectory(),
+                                "Download/SuperFlasher/$name",
+                            )
+                            deps.engine.targetPull(ctx, remote, dest) +
+                                "\nSaved in Download/SuperFlasher on this phone."
+                        }
+                    },
+                ) { Text("Copy here") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showPull = false }) { Text("Cancel") }
+            },
+        )
+    }
+    if (confirmReboot) {
+        AlertDialog(
+            onDismissRequest = { confirmReboot = false },
+            title = { Text("Restart the other phone?") },
+            text = {
+                Text("The other phone will turn off and on again. " +
+                    "Wi-Fi connection will stop; connect again after it starts.")
+            },
+            confirmButton = {
+                Button(onClick = {
+                    confirmReboot = false
+                    deps.jobs.run("Restart phone") { ctx ->
+                        deps.engine.rebootTarget(ctx, "system")
+                    }
+                }) { Text("Restart") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmReboot = false }) { Text("Cancel") }
+            },
+        )
+    }
 }
+
+/** Volume / power / back / home / recent-apps buttons for the other phone. */
+@Composable
+fun WirelessKeyRow(deps: AppDeps) {
+    val scope = rememberCoroutineScope()
+    var busy by remember { mutableStateOf(false) }
+    fun press(name: String, label: String) {
+        if (busy) return
+        busy = true
+        scope.launch(Dispatchers.IO) {
+            val error = try {
+                deps.engine.wirelessKey(name)
+                null
+            } catch (e: Throwable) {
+                e.message ?: "Button did not work"
+            }
+            withContext(Dispatchers.Main) {
+                busy = false
+                if (error != null) deps.showMessage(error)
+                else deps.showMessage("$label pressed on the other phone")
+            }
+        }
+    }
+    val keys = listOf(
+        "volume_down" to "Volume −",
+        "volume_up" to "Volume +",
+        "power" to "Power",
+        "back" to "Back",
+        "home" to "Home",
+        "recents" to "Recent apps",
+    )
+    keys.chunked(2).forEach { rowKeys ->
+        Row(
+            Modifier.fillMaxWidth().padding(bottom = 8.dp),
+            horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp),
+        ) {
+            rowKeys.forEach { (name, label) ->
+                OutlinedButton(
+                    onClick = { press(name, label) },
+                    enabled = !busy,
+                    modifier = Modifier.weight(1f).height(48.dp),
+                ) { Text(label, maxLines = 1, softWrap = false,
+                        style = MaterialTheme.typography.labelLarge) }
+            }
+        }
+    }
+}
+
+/** Live screen (vc45 H.264 stream + full screen + fixed gestures). */
+@Composable
+private fun WirelessScreenView(deps: AppDeps, onClose: () -> Unit) =
+    WirelessLiveScreen(deps, onClose)
 
 // ---------- Target App Manager / Debloat ----------
 
@@ -538,7 +1403,7 @@ fun AppManagerScreen(deps: AppDeps, onBack: () -> Unit) {
     LaunchedEffect(Unit) { load() }
 
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp).padding(bottom = 130.dp)) {
-        ScreenHeader("Target App Manager", onBack)
+        ScreenHeader("Apps on the other phone", onBack)
         Text(
             "Disable bloat, uninstall, clear data, or extract APKs from the target. System apps: disable is safer than uninstall.",
             style = MaterialTheme.typography.bodySmall,
@@ -596,7 +1461,7 @@ fun AppManagerScreen(deps: AppDeps, onBack: () -> Unit) {
                     byFilter && (query.isBlank() || app.packageName.contains(query.trim(), true))
                 }
                 Text("${shown.size} packages", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-                FastScrollLazy(Modifier.weight(1f)) { fsState -> LazyColumn(state = fsState, modifier = Modifier.fillMaxSize()) {
+                FastScrollLazy(Modifier.weight(1f), resetKey = query + "|" + filter) { fsState -> LazyColumn(state = fsState, modifier = Modifier.fillMaxSize()) {
                     items(shown) { app ->
                         ListItem(
                             leadingContent = {
@@ -733,7 +1598,7 @@ fun LogcatScreen(deps: AppDeps, onBack: () -> Unit) {
     DisposableEffect(Unit) { onDispose { stop() } }
 
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp).padding(bottom = 130.dp)) {
-        ScreenHeader("Live Logcat + Screenshot", onBack)
+        ScreenHeader("Phone logs + screenshot", onBack)
         Row(horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {
             Button(
                 enabled = !running,
@@ -744,7 +1609,9 @@ fun LogcatScreen(deps: AppDeps, onBack: () -> Unit) {
                             deps.engine.streamLogcat(JobContext(deps.jobs)) { line ->
                                 if (!paused) {
                                     scope.launch(Dispatchers.Main) {
-                                        lines = (lines + line).takeLast(800)
+                                        // Amortized trim, not O(800) copy per line.
+                                        val grown = lines + line
+                                        lines = if (grown.size > 1000) grown.takeLast(800) else grown
                                     }
                                 }
                             }
@@ -778,8 +1645,13 @@ fun LogcatScreen(deps: AppDeps, onBack: () -> Unit) {
                         "Download/SuperFlasher/logs",
                     ).apply { mkdirs() }
                     val f = File(dir, "logcat-${System.currentTimeMillis() / 1000}.txt")
-                    f.writeText(lines.joinToString("\n"))
-                    withContext(Dispatchers.Main) { deps.showMessage("Saved ${f.absolutePath}") }
+                    val msg = try {
+                        f.writeText(lines.joinToString("\n"))
+                        "Saved ${f.absolutePath}"
+                    } catch (e: Throwable) {
+                        "Could not save log: ${e.message}"
+                    }
+                    withContext(Dispatchers.Main) { deps.showMessage(msg) }
                 }
             }) { Text("Save") }
             Button(onClick = {
@@ -837,7 +1709,7 @@ fun LogcatScreen(deps: AppDeps, onBack: () -> Unit) {
             Modifier.fillMaxWidth().weight(1f),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
         ) {
-            val scroll = rememberScrollState()
+            val scroll = rememberTopScrollState()
             LaunchedEffect(shown.size) { scroll.animateScrollTo(scroll.maxValue) }
             Text(
                 if (shown.isEmpty()) "No log lines yet. Connect target (USB or Wireless ADB) and Start logcat."
@@ -894,7 +1766,7 @@ fun PartitionsScreen(deps: AppDeps, onBack: () -> Unit) {
     }
     LaunchedEffect(Unit) { load() }
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp).padding(bottom = 130.dp)) {
-        ScreenHeader("Partition Viewer", onBack)
+        ScreenHeader("Phone parts (partitions)", onBack)
         Text(
             "Sizes/slot from fastboot getvar when in fastboot; by-name and /proc/partitions over ADB when booted. Sources that are unavailable are said plainly.",
             style = MaterialTheme.typography.bodySmall,
@@ -931,7 +1803,7 @@ fun PartitionsScreen(deps: AppDeps, onBack: () -> Unit) {
                     report ?: "No data yet.",
                     fontFamily = FontFamily.Monospace,
                     style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.verticalScroll(rememberScrollState()).padding(12.dp),
+                    modifier = Modifier.verticalScroll(rememberTopScrollState()).padding(12.dp),
                 )
             }
         }
@@ -974,7 +1846,7 @@ fun BackupsScreen(deps: AppDeps, onBack: () -> Unit) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         } else {
-            FastScrollLazy(Modifier.weight(1f)) { fsState -> LazyColumn(state = fsState, modifier = Modifier.fillMaxSize()) {
+            FastScrollLazy(Modifier.weight(1f), resetKey = refreshTick) { fsState -> LazyColumn(state = fsState, modifier = Modifier.fillMaxSize()) {
                 items(backups) { file ->
                     ListItem(
                         leadingContent = {

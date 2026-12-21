@@ -64,7 +64,7 @@ class BubbleActivity : ComponentActivity() {
                             style = MaterialTheme.typography.bodySmall,
                             modifier = Modifier
                                 .weight(1f)
-                                .verticalScroll(rememberScrollState()),
+                                .verticalScroll(rememberTopScrollState()),
                         )
                         Spacer(Modifier.height(12.dp))
                         Row {

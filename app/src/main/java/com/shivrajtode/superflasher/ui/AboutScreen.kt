@@ -196,7 +196,11 @@ fun AboutScreen(onBack: () -> Unit) {
                 "Root/Shizuku modes use bundled Android platform-tools " +
                     "(adb/fastboot 34.0.0, Apache License 2.0, Android Open Source Project; " +
                     "Android builds via rendiix/termux-adb-fastboot). " +
-                    "Non-root mode uses the in-app USB engine.",
+                    "Non-root mode uses the in-app USB engine. " +
+                    "Patch boot uses bundled official patchers: Magisk v31.1 " +
+                    "(github.com/topjohnwu/Magisk, GPL-3.0), APatch 11307 " +
+                    "(github.com/bmax121/APatch, GPL-3.0), FolkPatch 115478 " +
+                    "(github.com/LyraVoid/FolkPatch, GPL-3.0).",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

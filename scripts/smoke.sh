@@ -30,7 +30,7 @@ for i in 1 2 3; do adb shell input swipe 540 1900 540 600 350; sleep 1; done
 shot 02-setup-bottom
 tap_text "Skip for now" || tap_text "Continue" || adb shell input tap 540 2100
 sleep 3; shot 03-home
-for pair in "1 476" "2 632" "3 788" "4 950" "0 225"; do
+for pair in "1 300" "2 450" "3 600" "4 750" "5 950" "0 150"; do
   set -- $pair
   adb shell input tap $2 2160; sleep 2; shot "0$(($1+4))-tab$1"
 done
@@ -48,7 +48,7 @@ sleep 2; shot 13-quit-popup
 tap_text "Cancel" || true
 sleep 1
 # Installed-apps picker proof (browsable without a target)
-adb shell input tap 125 2160; sleep 2
+adb shell input tap 150 2160; sleep 2
 shot 14-home-again
 for i in 1 2; do adb shell input swipe 540 1800 540 800 400; sleep 1; done
 tap_text "Install APK" || true
@@ -60,21 +60,21 @@ adb shell input tap 540 900; sleep 2; shot 16b-installed-apps-multi-select
 tap_text "Close" || adb shell input keyevent 4
 sleep 1
 # Files roots proof (Internal / Root Directory / SD Card chips)
-adb shell input tap 476 2160; sleep 3; shot 17-files
+adb shell input tap 300 2160; sleep 3; shot 17-files
 tap_text "Root Directory" || true; sleep 2; shot 18-files-root
 tap_text "SD Card" || true; sleep 2; shot 19-files-sd
 # Folder-back proof: Storage subfolder shows ".. Previous folder",
 # device back goes one folder up (not Home), back at root goes Home.
 adb shell mkdir -p /sdcard/Download/sfa-subfolder
 adb shell touch /sdcard/Download/sfa-subfolder/proof.txt
-adb shell input tap 632 2160; sleep 3; shot 24-storage-root
+adb shell input tap 450 2160; sleep 3; shot 24-storage-root
 tap_text "Download" || true; shot 24b-storage-instant-nav; sleep 2
 tap_text "sfa-subfolder" || true; sleep 2; shot 25-storage-subfolder-dotdot
 adb shell input keyevent 4; sleep 2; shot 26-storage-back-one-folder
 adb shell input keyevent 4; sleep 2; shot 27-storage-back-to-root
 adb shell input keyevent 4; sleep 2; shot 28-back-at-root-goes-home
 # 3-dot menu proof (vc20 crashed here): Storage root, tap first Actions
-adb shell input tap 632 2160; sleep 3
+adb shell input tap 450 2160; sleep 3
 adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1 || true
 adb pull /sdcard/ui.xml /tmp/ui.xml >/dev/null 2>&1 || true
 python3 - <<'PYEOF' > /tmp/tap.txt
@@ -92,14 +92,18 @@ adb shell input keyevent 4; sleep 1
 
 # --- Gallery screenshots for the public README ---
 # Console + file-picker button (type a file command)
-adb shell input tap 788 2160; sleep 2; shot 30-console
+adb shell input tap 750 2160; sleep 2; shot 30-console
 tap_text "Command" || adb shell input tap 540 420; sleep 1
 adb shell input text "adb%ssideload"; sleep 2; shot 31-console-picker
 adb shell input keyevent 4; sleep 1
-# Payload inspector
-adb shell input tap 125 2160; sleep 2
-for i in 1 2 3; do adb shell input swipe 540 1800 540 700 400; sleep 1; done
+# Tools tab + Payload inspector + Firmware Extractor + Patch boot
+adb shell input tap 600 2160; sleep 2; shot 31b-tools-tab
 tap_text "Payload Inspector" || true; sleep 2; shot 32-payload
+adb shell input keyevent 4; sleep 1
+tap_text "Firmware Extractor" || true; sleep 2; shot 32b-firmware-extractor
+adb shell input keyevent 4; sleep 1
+tap_text "Patch boot (root)" || true; sleep 3; shot 32c-patch-boot
+adb shell input keyevent 4; sleep 1
 adb shell input keyevent 4; sleep 1
 # Settings -> About -> Buy Me a Coffee QR
 adb shell input tap 950 2160; sleep 2

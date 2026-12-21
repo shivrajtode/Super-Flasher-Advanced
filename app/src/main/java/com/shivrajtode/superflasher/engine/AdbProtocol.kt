@@ -313,6 +313,12 @@ class AdbConnection(
                         }
                     }
                     CLSE, OKAY, WRTE -> log("Ignoring stale ADB packet during connect: ${msg.command.toString(16)}")
+                    // STLS (0x534c5453): Android 11+ Wireless debugging
+                    // wants TLS. Plain protocol cannot continue; the
+                    // Wireless screen pairs/connects via bundled adb.
+                    0x534c5453 -> throw AdbException(
+                        "This is a Wireless debugging (TLS) port. Pair first " +
+                            "in Tools > Wireless ADB (QR code or pairing code), then connect.")
                     else -> throw AdbException("Unexpected ADB command during connect: ${msg.command.toString(16)}")
                 }
             }
@@ -343,9 +349,9 @@ class AdbConnection(
                     if (stream.closeGraceExpired()) streams.remove(stream.localId, stream)
                 }
             }
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
             if (!closed) {
-                log("ADB reader stopped: ${e.message}")
+                try { log("ADB reader stopped: ${e.message}") } catch (_: Throwable) {}
                 failSession(AdbException(e.message ?: "ADB reader failed"))
             }
         }

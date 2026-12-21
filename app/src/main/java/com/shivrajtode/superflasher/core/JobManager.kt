@@ -10,6 +10,7 @@ import android.os.IBinder
 import android.os.PowerManager
 import android.util.Log
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -78,6 +79,18 @@ class JobContext internal constructor(
 class JobCancelledException : Exception("Cancelled by user")
 
 /**
+ * What a persisted job state means at process start:
+ *  - RUNNING: process died mid-job -> show Interrupted ONCE, then clear.
+ *  - SUCCESS/FAILED/CANCELLED/IDLE: already finished -> never restore the
+ *    popup on relaunch; clear persisted state.
+ */
+object JobRestorePolicy {
+    enum class Action { SHOW_INTERRUPTED_ONCE, CLEAR }
+    fun actionFor(status: JobStatus): Action =
+        if (status == JobStatus.RUNNING) Action.SHOW_INTERRUPTED_ONCE else Action.CLEAR
+}
+
+/**
  * One shared job/log system for all modes. Long jobs run under a foreground
  * service with a wake lock. Logs are saved to filesDir/logs for later viewing.
  */
@@ -85,7 +98,15 @@ class JobManager private constructor(
     private val appContext: Context,
     @Volatile private var showMessage: (String) -> Unit,
 ) {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    // Last line of defence: a stray exception in any job coroutine
+    // (persist, notification, save-log) must never crash the app.
+    private val scope = CoroutineScope(
+        SupervisorJob() + Dispatchers.Main.immediate +
+            CoroutineExceptionHandler { _, e ->
+                try { Log.w("SuperFlasher", "Job coroutine error swallowed", e) }
+                catch (_: Throwable) {}
+            },
+    )
     @Volatile private var cancelRequested = false
     @Volatile private var cancelHook: (() -> Unit)? = null
 
@@ -103,33 +124,29 @@ class JobManager private constructor(
             val file = File(appContext.filesDir, "job-state.txt")
             if (!file.exists()) return JobState()
             val lines = file.readLines()
+            // Consume the persisted state immediately: whatever we decide
+            // now, the next relaunch must not show this popup again.
+            file.delete()
             if (lines.size < 6) return JobState()
             val status = runCatching { JobStatus.valueOf(lines[1]) }.getOrDefault(JobStatus.IDLE)
-            val log = lines.drop(6)
-            if (status == JobStatus.RUNNING) {
-                JobState(
-                    title = lines[0],
-                    status = JobStatus.FAILED,
-                    progressDone = lines[2].toLongOrNull() ?: 0,
-                    progressTotal = lines[3].toLongOrNull() ?: 0,
-                    progressLabel = lines[4],
-                    resultMessage = "Interrupted: the app process was stopped during this job. " +
-                        "Check the target screen before retrying.",
-                    log = log + "[--:--:--] Interrupted: app process stopped during job",
-                    wavyNotification = JobNotificationPolicy.isWavyTitle(lines[0]),
-                )
-            } else {
-                JobState(
-                    title = lines[0], status = status,
-                    progressDone = lines[2].toLongOrNull() ?: 0,
-                    progressTotal = lines[3].toLongOrNull() ?: 0,
-                    progressLabel = lines[4],
-                    resultMessage = lines[5],
-                    log = log,
-                    wavyNotification = JobNotificationPolicy.isWavyTitle(lines[0]),
-                )
+            if (JobRestorePolicy.actionFor(status) == JobRestorePolicy.Action.CLEAR) {
+                // Finished job: popup/notification must not come back.
+                JobNotifications.cancelAll(appContext)
+                return JobState()
             }
-        } catch (e: Exception) {
+            val log = lines.drop(6).takeLast(300).map { it.take(500) }
+            JobState(
+                title = lines[0].take(120).ifBlank { "Job" },
+                status = JobStatus.FAILED,
+                progressDone = lines[2].toLongOrNull() ?: 0,
+                progressTotal = lines[3].toLongOrNull() ?: 0,
+                progressLabel = lines[4],
+                resultMessage = "Interrupted: the app process was stopped during this job. " +
+                    "Check the target screen before retrying.",
+                log = log + "[--:--:--] Interrupted: app process stopped during job",
+                wavyNotification = JobNotificationPolicy.isWavyTitle(lines[0]),
+            )
+        } catch (t: Throwable) {
             JobState()
         }
     }
@@ -152,7 +169,8 @@ class JobManager private constructor(
                     appendLine(clean(s.resultMessage))
                     s.log.takeLast(300).forEach { appendLine(clean(it)) }
                 }
-                File(appContext.filesDir, "job-state.txt").writeText(text)
+                val file = File(appContext.filesDir, "job-state.txt")
+                if (s.status == JobStatus.RUNNING) file.writeText(text) else file.delete()
             } catch (e: Exception) { /* persistence must never crash a job */ }
         }
     }
@@ -162,16 +180,33 @@ class JobManager private constructor(
 
     fun setCancelHook(hook: (() -> Unit)?) {
         cancelHook = hook
-        if (cancelRequested) hook?.invoke()
+        if (cancelRequested) {
+            try { hook?.invoke() } catch (_: Throwable) {}
+        }
+    }
+
+    // Cached: creating a SimpleDateFormat per log line (patch/flash
+    // logs can be thousands of lines) wasted CPU on low-end phones.
+    private val logStampFormat = ThreadLocal.withInitial {
+        SimpleDateFormat("HH:mm:ss", Locale.US)
     }
 
     internal fun appendLog(line: String) {
-        val stamp = SimpleDateFormat("HH:mm:ss", Locale.US).format(Date())
-        _state.update { it.copy(log = (it.log + "[$stamp] $line").takeLast(2000)) }
+        val stamp = logStampFormat.get()!!.format(Date())
+        _state.update { state ->
+            // Amortized trim: copying/trimming a 2000-line list on
+            // every line is O(n) per line; only cut when well over.
+            val grown = state.log + "[$stamp] $line"
+            state.copy(log = if (grown.size > 2400) grown.takeLast(2000) else grown)
+        }
         persistState()
     }
 
     internal fun setProgress(done: Long, total: Long, label: String) {
+        val current = _state.value
+        if (current.progressDone == done && current.progressTotal == total &&
+            (label.isBlank() || label == current.progressLabel)
+        ) return // identical tick: skip recomposition churn
         _state.update { state ->
             state.copy(progressDone = done, progressTotal = total, progressLabel = label.ifBlank { state.progressLabel })
         }
@@ -239,14 +274,18 @@ class JobManager private constructor(
                     }
                 }
                 JobStatus.SUCCESS to result
-            } catch (e: Exception) {
+            } catch (e: Throwable) {
+                // Throwable, not just Exception: an Error in a job body
+                // (e.g. NoClassDefFoundError) must show FAILED in the
+                // popup, not kill the whole app.
                 if (cancelRequested || e is JobCancelledException || e is CancellationException) {
                     JobStatus.CANCELLED to "Cancelled"
                 } else {
                     JobStatus.FAILED to (e.message ?: e.javaClass.simpleName)
                 }
             } finally {
-                JobService.stop(appContext, this@JobManager)
+                try { JobService.stop(appContext, this@JobManager) }
+                catch (_: Throwable) {}
             }
             appendLog(when (status) {
                 JobStatus.SUCCESS -> "Done: $message"
@@ -258,14 +297,17 @@ class JobManager private constructor(
             persistState(force = true)
             // Completion notification: user may have left the app.
             if (status == JobStatus.SUCCESS || status == JobStatus.FAILED) {
-                JobNotifications.postDone(appContext, finished)
+                try { JobNotifications.postDone(appContext, finished) }
+                catch (_: Throwable) {}
             }
             launch(Dispatchers.IO) { saveLog(title, finished.log) }
             if (status == JobStatus.SUCCESS) {
                 try {
                     onSuccess?.invoke()
-                } catch (e: Exception) {
-                    showMessage("$title finished, but the follow-up failed: ${e.message ?: e.javaClass.simpleName}")
+                } catch (e: Throwable) {
+                    try {
+                        showMessage("$title finished, but the follow-up failed: ${e.message ?: e.javaClass.simpleName}")
+                    } catch (_: Throwable) {}
                 }
             }
         }
@@ -274,15 +316,24 @@ class JobManager private constructor(
     fun cancel() {
         if (!isRunning() || cancelRequested) return
         cancelRequested = true
-        cancelHook?.invoke()
+        try { cancelHook?.invoke() } catch (_: Throwable) {}
         appendLog("Cancel requested…")
     }
 
+    /** Dismiss popup: clear state, persisted file and notifications. */
     fun clear() {
         if (!isRunning()) {
             _state.value = JobState()
-            persistState(force = true)
+            try { File(appContext.filesDir, "job-state.txt").delete() } catch (e: Exception) {}
+            JobNotifications.cancelAll(appContext)
         }
+    }
+
+    /** Quit completely: same cleanup even if a job state is showing. */
+    fun clearForQuit() {
+        _state.value = JobState()
+        try { File(appContext.filesDir, "job-state.txt").delete() } catch (e: Exception) {}
+        JobNotifications.cancelAll(appContext)
     }
 
     companion object {

@@ -237,14 +237,9 @@ fun HomeScreen(
         HomeAction("Erase partition", "Clear a partition", R.drawable.ic_terminal, "erase", "Flash"),
         HomeAction("Install APK", "Install app on target", R.drawable.ic_apk, "install", "Target phone"),
         HomeAction("Reboot target", "System, recovery, fastboot", R.drawable.ic_phone, "reboot", "Target phone"),
-        HomeAction("App Manager", "Remove bloatware apps", R.drawable.ic_apk, "tool:apps", "Target phone"),
-        HomeAction("Logcat", "Live log and screenshot", R.drawable.ic_text, "tool:logcat", "Target phone"),
-        HomeAction("Partitions", "Sizes and slot info", R.drawable.ic_storage, "tool:partitions", "Target phone"),
-        HomeAction("Recovery stuck/black screen fix", "Black-screen recovery fix", R.drawable.ic_usb, "recoveryfix", "Tools"),
-        HomeAction("Rescue Doctor", "What state is the target in?", R.drawable.ic_phone, "tool:rescue", "Tools"),
-        HomeAction("Payload Inspector", "Look inside a ROM zip", R.drawable.ic_archive, "tool:payload", "Tools"),
-        HomeAction("Wireless ADB", "Connect without a cable", R.drawable.ic_usb, "tool:wireless", "Tools"),
-        HomeAction("Backups", "Restore saved partitions", R.drawable.ic_folder, "tool:backups", "Tools"),
+        HomeAction("Apps on phone", "Remove unwanted apps", R.drawable.ic_apk, "tool:apps", "Target phone"),
+        HomeAction("Phone logs", "Live messages and screenshot", R.drawable.ic_text, "tool:logcat", "Target phone"),
+        HomeAction("Phone parts", "Partition sizes and slot info", R.drawable.ic_storage, "tool:partitions", "Target phone"),
     )
     val presence = presenceOfDetected(device.state.name, deps.engine.wirelessConnected)
     var guidance by remember { mutableStateOf<GateResult.Blocked?>(null) }
@@ -295,12 +290,19 @@ fun HomeScreen(
             Modifier.fillMaxWidth(),
             shape = MaterialTheme.shapes.extraLarge,
             colors = CardDefaults.cardColors(
-                containerColor = when (info.state) {
-                    DetectedState.ADB_DEVICE, DetectedState.RECOVERY, DetectedState.FASTBOOT,
-                    DetectedState.FASTBOOTD, DetectedState.SIDELOAD ->
+                containerColor = when {
+                    deps.engine.wirelessConnected && info.state == DetectedState.NONE ->
                         MaterialTheme.colorScheme.primaryContainer
-                    DetectedState.BROM, DetectedState.EDL -> MaterialTheme.colorScheme.errorContainer
-                    DetectedState.NONE -> MaterialTheme.colorScheme.surfaceContainerHigh
+                    info.state == DetectedState.ADB_DEVICE ||
+                        info.state == DetectedState.RECOVERY ||
+                        info.state == DetectedState.FASTBOOT ||
+                        info.state == DetectedState.FASTBOOTD ||
+                        info.state == DetectedState.SIDELOAD ->
+                        MaterialTheme.colorScheme.primaryContainer
+                    info.state == DetectedState.BROM || info.state == DetectedState.EDL ->
+                        MaterialTheme.colorScheme.errorContainer
+                    info.state == DetectedState.NONE ->
+                        MaterialTheme.colorScheme.surfaceContainerHigh
                     else -> MaterialTheme.colorScheme.secondaryContainer
                 },
             ),
@@ -318,17 +320,31 @@ fun HomeScreen(
                     )
                     Spacer(Modifier.width(10.dp))
                     Text(
-                        listOfNotNull(info.headline, info.model, info.serial)
-                            .joinToString(" — "),
+                        if (deps.engine.wirelessConnected &&
+                            info.state == DetectedState.NONE) {
+                            deps.engine.wirelessLabel()
+                        } else {
+                            listOfNotNull(info.headline, info.model, info.serial)
+                                .joinToString(" — ")
+                        },
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold,
                     )
                 }
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    if (info.state == DetectedState.NONE)
-                        "Connect the target phone with an OTG cable. Enable USB debugging or boot fastboot/recovery on the target."
-                    else info.hint,
+                    when {
+                        deps.engine.wirelessConnected &&
+                            info.state == DetectedState.NONE ->
+                            "Connected without a cable. Files, install, screen view " +
+                                "and more work from Tools > Connect phone on Wi-Fi. " +
+                                "Installing a ROM still needs a USB cable."
+                        info.state == DetectedState.NONE ->
+                            "Connect the other phone with an OTG cable, or connect " +
+                                "it on Wi-Fi from Tools. For cable: turn on USB " +
+                                "debugging, or open fastboot/recovery on that phone."
+                        else -> info.hint
+                    },
                     style = MaterialTheme.typography.bodyMedium,
                 )
                 Text(
@@ -376,7 +392,7 @@ fun HomeScreen(
         }
         Spacer(Modifier.height(16.dp))
 
-        listOf("Flash", "Target phone", "Tools").forEach { section ->
+        listOf("Flash", "Target phone").forEach { section ->
             Text(
                 section,
                 style = MaterialTheme.typography.titleSmall,
@@ -542,7 +558,7 @@ fun HomeScreen(
         )
         Spacer(Modifier.height(10.dp))
         Column(
-            Modifier.heightIn(max = 260.dp).verticalScroll(rememberScrollState()),
+            Modifier.heightIn(max = 260.dp).verticalScroll(rememberTopScrollState()),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Partitions.filter(partitionQuery).chunked(2).forEach { rowParts ->
@@ -586,7 +602,7 @@ fun HomeScreen(
             onDismissRequest = { pendingAction = null },
             title = { Text("Sideload ROM") },
             text = {
-                Column(Modifier.verticalScroll(rememberScrollState())) {
+                Column(Modifier.verticalScroll(rememberTopScrollState())) {
                     Text("Step 1 — Pick the ROM zip", fontWeight = FontWeight.SemiBold)
                     Spacer(Modifier.height(4.dp))
                     Text(
@@ -652,7 +668,7 @@ fun HomeScreen(
                         Spacer(Modifier.height(10.dp))
                         Column(
                             Modifier.heightIn(max = 340.dp)
-                                .verticalScroll(rememberScrollState()),
+                                .verticalScroll(rememberTopScrollState()),
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             Partitions.filter(partitionQuery).chunked(2).forEach { rowParts ->
@@ -718,7 +734,7 @@ fun HomeScreen(
                     onDismissRequest = { pendingAction = null },
                     title = { Text("Erase partition") },
                     text = {
-                        Column(Modifier.verticalScroll(rememberScrollState())) {
+                        Column(Modifier.verticalScroll(rememberTopScrollState())) {
                             Text(
                                 "Choose the partition to erase (fastboot erase). Target must be in fastboot mode.",
                                 color = MaterialTheme.colorScheme.error,
@@ -769,7 +785,7 @@ fun HomeScreen(
                 onDismissRequest = { pendingAction = null },
                 title = { Text("Install APK on target") },
                 text = {
-                    Column(Modifier.verticalScroll(rememberScrollState())) {
+                    Column(Modifier.verticalScroll(rememberTopScrollState())) {
                         Text(
                             pickedFile?.let { "${it.name} (${fmtSize(it.length())})" }
                                 ?: "Pick an APK from storage, or tick apps already installed on this device. Target must be booted with USB debugging allowed.",
@@ -832,7 +848,7 @@ fun HomeScreen(
             onDismissRequest = { pendingAction = null },
             title = { Text("Reboot target") },
             text = {
-                Column(Modifier.verticalScroll(rememberScrollState())) {
+                Column(Modifier.verticalScroll(rememberTopScrollState())) {
                     listOf(
                         "system" to "System",
                         "recovery" to "Recovery",
@@ -860,7 +876,7 @@ fun HomeScreen(
                 onDismissRequest = { pendingAction = null },
                 title = { Text("GSI flash") },
                 text = {
-                    Column(Modifier.verticalScroll(rememberScrollState())) {
+                    Column(Modifier.verticalScroll(rememberTopScrollState())) {
                         SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
                             listOf("clean" to "Clean", "dirty" to "Dirty", "dirty-super" to "Dirty super")
                                 .forEachIndexed { i, (m, label) ->

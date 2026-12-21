@@ -21,6 +21,8 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -97,14 +99,36 @@ private fun ScrollThumb(
     }
 }
 
+/**
+ * Fresh scroll state that always starts at the TOP (vc46).
+ *
+ * rememberScrollState()/rememberLazyListState() are saveable: inside
+ * key(screenKey) tab switching their old offset is saved and restored
+ * when the tab/screen is re-entered, so every tab (Storage, APK
+ * install, Sideload picker, ...) reopened in the MIDDLE where the
+ * user last left it. A plain remember{} state is disposed with the
+ * screen and recreated at 0 on fresh entry.
+ */
+@Composable
+fun rememberTopScrollState(): ScrollState = remember { ScrollState(0) }
+
 /** Wrap a LazyColumn: [content] receives the state to pass to it. */
 @Composable
 fun FastScrollLazy(
     modifier: Modifier = Modifier,
+    resetKey: Any? = null,
     content: @Composable (LazyListState) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
-    val state = androidx.compose.foundation.lazy.rememberLazyListState()
+    // Non-saveable on purpose (vc46): fresh entry = top, never the
+    // middle position restored from a previous visit.
+    val state = remember { LazyListState() }
+    // Folder change / new search / new listing = new content = top.
+    LaunchedEffect(resetKey) {
+        if (resetKey != null) {
+            try { state.scrollToItem(0) } catch (_: Throwable) { /* empty list */ }
+        }
+    }
     Box(modifier) {
         content(state)
         val info = state.layoutInfo
@@ -117,7 +141,9 @@ fun FastScrollLazy(
                 visible = itemCount > visibleCount && visibleCount > 0,
                 onDragFraction = { f ->
                     scope.launch {
-                        state.scrollToItem(FastScrollMath.indexForFraction(f, itemCount))
+                        try {
+                            state.scrollToItem(FastScrollMath.indexForFraction(f, itemCount))
+                        } catch (_: Throwable) { /* list changed mid-drag */ }
                     }
                 },
             )
@@ -125,13 +151,46 @@ fun FastScrollLazy(
     }
 }
 
-/** Scrollable Column with the same draggable thumb. */
+/**
+ * In-memory UI memory (vc44): back navigation must not restart a tab.
+ * Scroll positions and open arrow-sections survive leaving/returning
+ * within the same app session.
+ */
+object UiMemory {
+    val scroll = mutableMapOf<String, Int>()
+    var toolsOpenSection: String? = null
+    var wirelessOpenSection: String? = "search"
+    var wirelessPanelSection: String? = null
+}
+
+/**
+ * Scrollable Column with the same draggable thumb.
+ * Fresh entry starts at the top (non-saveable state, vc46); only a
+ * [stateKey] screen (Tools) restores its position, and only for
+ * back-navigation — a fresh tab tap clears it in App.selectTab.
+ */
 @Composable
 fun FastScrollColumn(
     modifier: Modifier = Modifier,
-    state: ScrollState = androidx.compose.foundation.rememberScrollState(),
+    stateKey: String? = null,
+    resetKey: Any? = null,
+    state: ScrollState? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
+    val state = state ?: remember(stateKey) {
+        ScrollState(stateKey?.let { UiMemory.scroll[it] } ?: 0)
+    }
+    LaunchedEffect(resetKey) {
+        if (resetKey != null) {
+            try { state.scrollTo(0) } catch (_: Throwable) { /* not laid out yet */ }
+            if (stateKey != null) UiMemory.scroll[stateKey] = 0
+        }
+    }
+    if (stateKey != null) {
+        LaunchedEffect(state, stateKey) {
+            snapshotFlow { state.value }.collect { UiMemory.scroll[stateKey] = it }
+        }
+    }
     val scope = rememberCoroutineScope()
     var viewportPx by remember { mutableFloatStateOf(0f) }
     Box(modifier.onSizeChanged { viewportPx = it.height.toFloat() }) {
@@ -144,7 +203,10 @@ fun FastScrollColumn(
                     else (viewportPx / (viewportPx + max)).coerceIn(0.08f, 1f),
                 visible = max > 0,
                 onDragFraction = { f ->
-                    scope.launch { state.scrollTo((f * max).roundToInt()) }
+                    scope.launch {
+                        try { state.scrollTo((f * max).roundToInt()) }
+                        catch (_: Throwable) { /* list changed mid-drag */ }
+                    }
                 },
             )
         }

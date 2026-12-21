@@ -90,7 +90,7 @@ fun UpdateChecker(showMessage: (String) -> Unit) {
                         rel.notes,
                         style = MaterialTheme.typography.bodySmall,
                         modifier = Modifier.heightIn(max = 220.dp)
-                            .verticalScroll(rememberScrollState()),
+                            .verticalScroll(rememberTopScrollState()),
                     )
                 }
                 if (downloading) {

@@ -175,6 +175,7 @@ fun SuperFlasherApp() {
             TabItem("Home", R.drawable.ic_home),
             TabItem("Files", R.drawable.ic_phone),
             TabItem("Storage", R.drawable.ic_storage),
+            TabItem("Tools", R.drawable.ic_tools),
             TabItem("Console", R.drawable.ic_terminal),
             TabItem("Settings", R.drawable.ic_gear),
         ) }
@@ -182,9 +183,13 @@ fun SuperFlasherApp() {
         val badges = if (jobState?.status == JobStatus.RUNNING) mapOf(0 to 1) else emptyMap()
         val showSetup = !settings.onboardingDone || sub == SubScreen.SETUP
         val backdrop = rememberBackdrop(
-            enabled = backdropReady && !showSetup && settings.floatingBar && settings.liquidGlass,
+            enabled = backdropReady && !showSetup && settings.floatingBar && settings.liquidGlass && settings.blurEnabled,
         )
         val selectTab: (Int) -> Unit = { index ->
+            // vc46: tapping a tab is a FRESH entry -> top of the tab.
+            // Back from a tool does not come through here, so Tools
+            // keeps its place on back (Shiva's vc44 request).
+            if (index == 3) UiMemory.scroll.remove("tools")
             tab = index
             sub = SubScreen.NONE
         }
@@ -213,6 +218,23 @@ fun SuperFlasherApp() {
         }
 
         val jobPopupShowing = jobState != null && jobState.status != JobStatus.IDLE
+        // Software blur snapshot: guaranteed even when device blur is off
+        // or RenderEffect no-ops. Captured once when the popup appears.
+        var blurredBackdrop by remember { mutableStateOf<Bitmap?>(null) }
+        var backdropReady by remember { mutableStateOf(false) }
+        LaunchedEffect(jobPopupShowing, settings.blurEnabled) {
+            // Capture BEFORE any scrim draws: vc39 captured after the
+            // black scrim + dialog dim, so the "blur" was a black screen.
+            // backdropReady stays false (no scrim) until capture finishes.
+            backdropReady = false
+            blurredBackdrop = null
+            if (jobPopupShowing && settings.blurEnabled) {
+                blurredBackdrop = (context as? Activity)?.let {
+                    SoftwareBlur.captureWindowBlurred(it)
+                }
+            }
+            backdropReady = true
+        }
         Scaffold(
             containerColor = MaterialTheme.colorScheme.background,
         ) { padding ->
@@ -220,10 +242,9 @@ fun SuperFlasherApp() {
             // FLAG_BLUR_BEHIND alone did nothing on the user's tablet
             // (cross-window blur disabled there), so blur our own content
             // with Compose RenderEffect (API 31+, no-op below + scrim).
-            Box(
-                Modifier.fillMaxSize()
-                    .then(if (jobPopupShowing) Modifier.blur(24.dp) else Modifier),
-            ) {
+            // Stability first: no RenderEffect/graphicsLayer blur here.
+            // Blurred PixelCopy snapshot + scrim overlay below instead.
+            Box(Modifier.fillMaxSize()) {
                 val d = deps
                 val screenKey = when {
                     showSetup -> "setup"
@@ -256,7 +277,14 @@ fun SuperFlasherApp() {
                                 sub = SubScreen.NONE
                             }
                             "payload" -> PayloadScreen(d) { sub = SubScreen.NONE }
-                            "wireless" -> WirelessScreen(d) { sub = SubScreen.NONE }
+                            "remote" -> RemoteFirmwareScreen(d) { sub = SubScreen.NONE }
+                            "patch" -> RootPatchScreen(d) { sub = SubScreen.NONE }
+                            "wireless" -> WirelessScreen(
+                                d,
+                                onBack = { sub = SubScreen.NONE },
+                                onOpenTool = { t -> tool = t; sub = SubScreen.TOOL },
+                                onOpenTab = { index -> tab = index; sub = SubScreen.NONE },
+                            )
                             "apps" -> AppManagerScreen(d) { sub = SubScreen.NONE }
                             "logcat" -> LogcatScreen(d) { sub = SubScreen.NONE }
                             "partitions" -> PartitionsScreen(d) { sub = SubScreen.NONE }
@@ -273,12 +301,20 @@ fun SuperFlasherApp() {
                         )
                         tab == 1 -> FilesScreen(d)
                         tab == 2 -> StorageScreen(d)
-                        tab == 3 -> ConsoleScreen(d)
+                        tab == 3 -> ToolsTabScreen(
+                            d,
+                            onOpenTool = { t -> tool = t; sub = SubScreen.TOOL },
+                            onHomeAction = { action ->
+                                homeInitialAction = action
+                                tab = 0
+                            },
+                        )
+                        tab == 4 -> ConsoleScreen(d)
                         else -> SettingsScreen(
                             d, settings, settingsStore::update, mode,
                             onOpenAbout = { sub = SubScreen.ABOUT },
                             onOpenSetup = { sub = SubScreen.SETUP },
-                            onQuit = { (context as? Activity)?.finishAndRemoveTask() },
+                            onQuit = { d.jobs.clearForQuit(); (context as? Activity)?.finishAndRemoveTask() },
                         )
                     }
                 }
@@ -323,17 +359,89 @@ fun SuperFlasherApp() {
                         SplashMorph(Modifier.padding(padding)) { showSplash = false }
                     }
                 }
+                if (jobPopupShowing && backdropReady) {
+                    val bmp = blurredBackdrop
+                    if (bmp != null) {
+                        Image(
+                            bitmap = bmp.asImageBitmap(),
+                            contentDescription = null,
+                            contentScale = ContentScale.FillBounds,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
+                    // Light scrim over blurred snapshot; translucent (never
+                    // black) if capture failed, content stays visible.
+                    Box(
+                        Modifier.fillMaxSize()
+                            .background(Color.Black.copy(alpha = if (bmp != null) 0.15f else 0.35f)),
+                    )
+                }
             }
         }
 
         val d = deps
         if (d != null && jobState != null && jobState.status != JobStatus.IDLE) {
-            JobSheet(d, jobState, mode) { d.jobs.clear() }
+            JobSheet(d, jobState, mode, settings.blurEnabled) { d.jobs.clear() }
         }
         // Inbuilt updates: check GitHub Releases on launch; a newer
         // version shows the update popup (not during first setup).
         if (!showSetup) {
             UpdateChecker { msg -> showToast(msg) }
+        }
+        // Crash safe-mode: after repeated crashes, suggest turning blur
+        // off (3+ crashes: blur is turned off automatically).
+        if (!showSetup) {
+            var crashDecision by remember {
+                mutableStateOf(
+                    com.shivrajtode.superflasher.core.CrashGuard.decision(
+                        com.shivrajtode.superflasher.core.CrashGuard.crashCount(context),
+                        com.shivrajtode.superflasher.core.CrashGuard.dismissedAt(context),
+                        settings.blurEnabled,
+                    ),
+                )
+            }
+            LaunchedEffect(crashDecision) {
+                if (crashDecision == com.shivrajtode.superflasher.core.CrashGuard.Decision.AUTO_TURN_OFF) {
+                    settingsStore.update { it.copy(blurEnabled = false) }
+                }
+            }
+            if (crashDecision != com.shivrajtode.superflasher.core.CrashGuard.Decision.NONE) {
+                val auto = crashDecision ==
+                    com.shivrajtode.superflasher.core.CrashGuard.Decision.AUTO_TURN_OFF
+                AlertDialog(
+                    onDismissRequest = {
+                        com.shivrajtode.superflasher.core.CrashGuard.dismiss(context)
+                        crashDecision = com.shivrajtode.superflasher.core.CrashGuard.Decision.NONE
+                    },
+                    title = { Text("The app crashed a few times") },
+                    text = {
+                        Text(
+                            if (auto) {
+                                "Blur effects were turned off automatically to keep the app stable on your phone. " +
+                                    "You can turn blur back on anytime in Settings."
+                            } else {
+                                "Blur effects can be heavy on some phones and may cause crashes. " +
+                                    "Turning blur off can make the app more stable. You can change this anytime in Settings."
+                            },
+                        )
+                    },
+                    confirmButton = {
+                        TextButton(onClick = {
+                            if (!auto) settingsStore.update { it.copy(blurEnabled = false) }
+                            com.shivrajtode.superflasher.core.CrashGuard.reset(context)
+                            crashDecision = com.shivrajtode.superflasher.core.CrashGuard.Decision.NONE
+                        }) { Text(if (auto) "OK" else "Turn off blur") }
+                    },
+                    dismissButton = {
+                        if (!auto) {
+                            TextButton(onClick = {
+                                com.shivrajtode.superflasher.core.CrashGuard.dismiss(context)
+                                crashDecision = com.shivrajtode.superflasher.core.CrashGuard.Decision.NONE
+                            }) { Text("Keep blur on") }
+                        }
+                    },
+                )
+            }
         }
     }
 }
@@ -421,7 +529,7 @@ private fun AppBackground(settings: com.shivrajtode.superflasher.core.AppSetting
                     bitmap = bitmap,
                     contentDescription = null,
                     modifier = Modifier.fillMaxSize()
-                        .then(if (settings.progressiveBlur) Modifier.blur(18.dp) else Modifier),
+                        .then(if (settings.progressiveBlur && settings.blurEnabled) Modifier.blur(18.dp) else Modifier),
                     contentScale = ContentScale.Crop,
                 )
             } else {
@@ -507,12 +615,13 @@ private fun JobSheet(
     deps: AppDeps,
     state: com.shivrajtode.superflasher.core.JobState,
     mode: Mode,
+    blurEnabled: Boolean = true,
     onClose: () -> Unit,
 ) {
     val clipboard = LocalClipboardManager.current
     var confirmCancel by remember { mutableStateOf(false) }
     val running = state.status == JobStatus.RUNNING
-    val scroll = rememberScrollState()
+    val scroll = rememberTopScrollState()
     LaunchedEffect(state.log.size) {
         scroll.animateScrollTo(scroll.maxValue)
     }
@@ -522,7 +631,7 @@ private fun JobSheet(
     var device by remember { mutableStateOf(deps.engine.currentDetected()) }
     LaunchedEffect(Unit) {
         while (true) {
-            device = deps.engine.currentDetected()
+            try { device = deps.engine.currentDetected() } catch (t: Throwable) { /* chip is cosmetic */ }
             delay(1000)
         }
     }
@@ -534,14 +643,16 @@ private fun JobSheet(
         // blur on API 31+, scrim fallback below).
         val view = LocalView.current
         SideEffect {
+          try {
             val window = (view.parent as? DialogWindowProvider)?.window
             if (window != null) {
-                window.setDimAmount(0.35f)
-                if (android.os.Build.VERSION.SDK_INT >= 31) {
+                window.setDimAmount(0.12f)
+                if (blurEnabled && android.os.Build.VERSION.SDK_INT >= 31) {
                     window.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
                     window.attributes = window.attributes.apply { blurBehindRadius = 48 }
                 }
             }
+          } catch (t: Throwable) { /* window blur is optional, never crash popup */ }
         }
         Box(
             Modifier.fillMaxSize()
@@ -573,8 +684,14 @@ private fun JobSheet(
                         Spacer(Modifier.width(8.dp))
                         Text(
                             buildString {
-                                append(device.headline)
-                                device.serial?.takeIf { it.isNotBlank() }?.let { append(" \u2022 $it") }
+                                if (deps.engine.wirelessConnected &&
+                                    device.state == com.shivrajtode.superflasher.engine.DetectedState.NONE) {
+                                    append(deps.engine.wirelessLabel())
+                                } else {
+                                    append(device.headline)
+                                    device.serial?.takeIf { it.isNotBlank() }
+                                        ?.let { append(" \u2022 $it") }
+                                }
                                 append(" \u2022 ${mode.label}")
                             },
                             style = MaterialTheme.typography.labelLarge,

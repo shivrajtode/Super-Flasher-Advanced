@@ -37,7 +37,7 @@ sealed interface GateResult {
  */
 object ActionGate {
     /** Actions that work with no device at all (local files / diagnosis). */
-    val LOCAL = setOf("rescue", "wireless", "payload", "backups", "storage")
+    val LOCAL = setOf("rescue", "wireless", "payload", "backups", "storage", "remote", "patch")
 
     private fun needsAdb(id: String) = id in setOf(
         "sideload", "install", "recoveryfix", "apps", "logcat",

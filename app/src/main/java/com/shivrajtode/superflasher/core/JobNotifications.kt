@@ -226,6 +226,15 @@ object JobNotifications {
             .build()
     }
 
+    /** Remove progress + completion notifications (dismiss/quit/relaunch). */
+    fun cancelAll(context: Context) {
+        try {
+            val nm = context.getSystemService(NotificationManager::class.java)
+            nm?.cancel(NOTIF_ID)
+            nm?.cancel(DONE_NOTIF_ID)
+        } catch (e: Exception) { /* ignore */ }
+    }
+
     fun postDone(context: Context, state: JobState) {
         try {
             val nm = context.getSystemService(NotificationManager::class.java)

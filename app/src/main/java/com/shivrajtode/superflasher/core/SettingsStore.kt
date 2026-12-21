@@ -29,6 +29,7 @@ data class AppSettings(
     val uiStyle: UiStyle = UiStyle.MATERIAL,
     val openingAnimation: Boolean = true,
     val progressiveBlur: Boolean = true,
+    val blurEnabled: Boolean = true,
     val backgroundMode: BackgroundMode = BackgroundMode.NONE,
     val customBackgroundPath: String = "",
     val cornerRadius: Float = 1f,
@@ -58,6 +59,7 @@ class SettingsStore(context: Context) {
         uiStyle = UiStyle.MATERIAL,
         openingAnimation = prefs.getBoolean("openingAnimation", true),
         progressiveBlur = prefs.getBoolean("progressiveBlur", true),
+        blurEnabled = prefs.getBoolean("blurEnabled", true),
         backgroundMode = BackgroundMode.entries.getOrElse(prefs.getInt("backgroundMode", 0)) { BackgroundMode.NONE },
         customBackgroundPath = prefs.getString("customBackgroundPath", "") ?: "",
         cornerRadius = prefs.getFloat("cornerRadius", 1f),
@@ -89,6 +91,7 @@ class SettingsStore(context: Context) {
             .putInt("uiStyle", s.uiStyle.ordinal)
             .putBoolean("openingAnimation", s.openingAnimation)
             .putBoolean("progressiveBlur", s.progressiveBlur)
+            .putBoolean("blurEnabled", s.blurEnabled)
             .putInt("backgroundMode", s.backgroundMode.ordinal)
             .putString("customBackgroundPath", s.customBackgroundPath)
             .putFloat("cornerRadius", s.cornerRadius)

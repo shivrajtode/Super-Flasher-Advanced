@@ -8,7 +8,7 @@ import android.content.Context
  */
 enum class Mode(val id: String, val label: String) {
     ROOT("root", "Root"),
-    SHIZUKU("shizuku", "Shizuku"),
+    SHIZUKU("shizuku", "Shizuku (Beta)"),
     NON_ROOT("non_root", "Non-root");
 
     companion object {

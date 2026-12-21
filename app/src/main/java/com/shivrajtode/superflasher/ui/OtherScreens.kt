@@ -270,7 +270,7 @@ fun FilesScreen(deps: AppDeps) {
             }
             val stateName = if (skipDetect) "ADB_DEVICE" else detected?.state?.name
             val mode = deps.engine.currentMode()
-            val wirelessUsable = deps.engine.wirelessConnected && deps.engine.useBinary()
+            val wirelessUsable = deps.engine.wirelessConnected && deps.engine.useBinaryAdb()
             if (!FilesStateLogic.shouldList(stateName, wirelessUsable)) {
                 withContext(Dispatchers.Main) {
                     if (gen != generation) return@withContext
@@ -294,7 +294,7 @@ fun FilesScreen(deps: AppDeps) {
             val sd = withTimeoutOrNull(FilesStateLogic.SD_TIMEOUT_MS) {
                 when {
                     skipDetect -> sdPath
-                    deps.engine.useBinary() ->
+                    deps.engine.useBinaryAdb() ->
                         runCatching { deps.engine.detectSdCard() }.getOrNull()
                             ?: if (mode == com.shivrajtode.superflasher.core.Mode.SHIZUKU)
                                 runCatching {
@@ -310,7 +310,7 @@ fun FilesScreen(deps: AppDeps) {
             } ?: sdPath
             val result = withTimeoutOrNull(FilesStateLogic.LIST_TIMEOUT_MS) {
                 runCatching {
-                    if (deps.engine.useBinary()) {
+                    if (deps.engine.useBinaryAdb()) {
                         try {
                             deps.engine.targetList(r, p, sd)
                         } catch (e: Exception) {
@@ -375,7 +375,7 @@ fun FilesScreen(deps: AppDeps) {
             val d = withContext(Dispatchers.IO) {
                 runCatching { deps.engine.detectOnce() }.getOrNull()
             } ?: continue
-            val wirelessUsable = deps.engine.wirelessConnected && deps.engine.useBinary()
+            val wirelessUsable = deps.engine.wirelessConnected && deps.engine.useBinaryAdb()
             if (FilesStateLogic.shouldList(d.state.name, wirelessUsable)) {
                 load(root, path)
                 break
@@ -429,7 +429,7 @@ fun FilesScreen(deps: AppDeps) {
             )
         }
         Spacer(Modifier.height(10.dp))
-        Row(Modifier.horizontalScroll(rememberScrollState())) {
+        Row(Modifier.horizontalScroll(rememberTopScrollState())) {
             FilesRoot.entries.forEach { r ->
                 val enabled = r != FilesRoot.SD_CARD || sdPath != null || !sdChecked
                 FilterChip(
@@ -552,7 +552,7 @@ fun FilesScreen(deps: AppDeps) {
                         },
                         modifier = Modifier.weight(1f),
                     ) {
-                    FastScrollLazy { fsState -> LazyColumn(state = fsState, modifier = Modifier.fillMaxSize()) {
+                    FastScrollLazy(resetKey = root.name + "|" + path + "|" + query) { fsState -> LazyColumn(state = fsState, modifier = Modifier.fillMaxSize()) {
                         items(visible, key = { it.name }, contentType = { it.isDir }) { entry ->
                             ListItem(
                                 leadingContent = {
@@ -669,7 +669,7 @@ private fun TargetEntryActionsDialog(
         onDismissRequest = onDismiss,
         title = { Text(entry.name, style = MaterialTheme.typography.titleMedium, maxLines = 2) },
         text = {
-            Column(Modifier.verticalScroll(rememberScrollState())) {
+            Column(Modifier.verticalScroll(rememberTopScrollState())) {
                 Text(remote, style = MaterialTheme.typography.bodySmall)
                 if (entry.permissions.isNotBlank()) {
                     Text(
@@ -742,13 +742,13 @@ private fun PermissionsDialog(
         onDismissRequest = onDismiss,
         title = { Text("Permissions — ${entry.name}", style = MaterialTheme.typography.titleMedium, maxLines = 2) },
         text = {
-            Column(Modifier.verticalScroll(rememberScrollState())) {
+            Column(Modifier.verticalScroll(rememberTopScrollState())) {
                 Text(
                     "Current: ${entry.permissions.ifBlank { "unknown" }} ($currentOctal)",
                     style = MaterialTheme.typography.bodySmall,
                 )
                 Spacer(Modifier.height(10.dp))
-                Row(Modifier.horizontalScroll(rememberScrollState())) {
+                Row(Modifier.horizontalScroll(rememberTopScrollState())) {
                     PermissionsLogic.PRESETS.forEach { preset ->
                         FilterChip(
                             selected = octal == preset,
@@ -1111,7 +1111,7 @@ fun StorageScreen(deps: AppDeps) {
                 onRefresh = { pullRefreshing = true; refreshTick++ },
                 modifier = Modifier.weight(1f),
             ) {
-            FastScrollLazy { fsState -> LazyColumn(state = fsState, modifier = Modifier.fillMaxSize()) {
+            FastScrollLazy(resetKey = dir.absolutePath + "|" + query + "|" + sort + "|" + showHidden) { fsState -> LazyColumn(state = fsState, modifier = Modifier.fillMaxSize()) {
                 items(entries, key = { it.path }, contentType = { it.isDir }) { entry ->
                     val file = entry.file
                     val isSel = file in multi
@@ -1221,7 +1221,7 @@ fun StorageScreen(deps: AppDeps) {
                 Text(
                     text, fontFamily = FontFamily.Monospace,
                     style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    modifier = Modifier.verticalScroll(rememberTopScrollState()),
                 )
             },
             confirmButton = { TextButton(onClick = { textPreview = null }) { Text("Close") } },
@@ -1255,7 +1255,7 @@ fun StorageScreen(deps: AppDeps) {
             onDismissRequest = { selected = null },
             title = { Text(file.name, style = MaterialTheme.typography.titleMedium) },
             text = {
-                Column(Modifier.verticalScroll(rememberScrollState())) {
+                Column(Modifier.verticalScroll(rememberTopScrollState())) {
                     Text(
                         file.absolutePath + if (selectedSubtitle.isNotBlank()) "\n$selectedSubtitle" else "",
                         style = MaterialTheme.typography.bodySmall,
@@ -1392,7 +1392,7 @@ private fun ArchiveScreen(deps: AppDeps, archive: File, onBack: () -> Unit) {
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 8.dp).padding(bottom = 130.dp)) {
         ScreenHeader(archive.name, onBack)
         Text("/$prefix", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Row(Modifier.horizontalScroll(rememberScrollState())) {
+        Row(Modifier.horizontalScroll(rememberTopScrollState())) {
             if (prefix.isNotEmpty()) {
                 OutlinedButton(onClick = {
                     TargetFilesLogic.archiveParent(prefix)?.let { goPrefix(it) }
@@ -1419,7 +1419,7 @@ private fun ArchiveScreen(deps: AppDeps, archive: File, onBack: () -> Unit) {
         } else if (archiveLoading) {
             FolderSkeletonRows()
         } else {
-            FastScrollLazy(Modifier.weight(1f)) { fsState -> LazyColumn(state = fsState, modifier = Modifier.fillMaxSize()) {
+            FastScrollLazy(Modifier.weight(1f), resetKey = archive.absolutePath + "|" + prefix) { fsState -> LazyColumn(state = fsState, modifier = Modifier.fillMaxSize()) {
                 items(entries, key = { it.name }, contentType = { it.isDir }) { entry ->
                     val display = entry.name.removePrefix(prefix)
                     ListItem(
@@ -1481,7 +1481,7 @@ private fun ArchiveScreen(deps: AppDeps, archive: File, onBack: () -> Unit) {
                     text.take(8000),
                     fontFamily = FontFamily.Monospace,
                     style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    modifier = Modifier.verticalScroll(rememberTopScrollState()),
                 )
             },
             confirmButton = { TextButton(onClick = { preview = null }) { Text("Close") } },
@@ -1581,10 +1581,10 @@ fun ConsoleScreen(deps: AppDeps) {
         }
     }
 
-    FastScrollColumn(Modifier.fillMaxSize()) { Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 16.dp).padding(bottom = 130.dp)) {
-        Text("Console", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+    FastScrollColumn(Modifier.fillMaxSize(), resetKey = section) { Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 16.dp).padding(bottom = 130.dp)) {
+        Text("Type commands", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
         Text(
-            "Runs over the USB protocol engine. Prefix with adb or fastboot. Shell commands: adb shell <cmd>.",
+            "Advanced. Type a command starting with adb or fastboot. Example: adb shell getprop. Works on cable and on Wi-Fi.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -1767,6 +1767,7 @@ fun SettingsScreen(
         toggle("Auto-fix connection", "Try to recover dropped USB links", settings.autoFix) { v -> update { it.copy(autoFix = v) } }
         toggle("Keep screen on", "While the app is open", settings.keepScreenOn) { v -> update { it.copy(keepScreenOn = v) } }
         toggle("Device auto-check", "Refresh device status automatically", settings.deviceAutoCheck) { v -> update { it.copy(deviceAutoCheck = v) } }
+        toggle("Blur effects", "Blur behind popups. Turn off if the app feels slow or crashes on your phone", settings.blurEnabled) { v -> update { it.copy(blurEnabled = v) } }
 
         Spacer(Modifier.height(12.dp))
         Text("Theme", style = MaterialTheme.typography.labelSmall)
@@ -1777,7 +1778,7 @@ fun SettingsScreen(
             ThemeMode.DARK to "Black",
             ThemeMode.AMOLED to "AMOLED",
         )
-        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(Modifier.horizontalScroll(rememberTopScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             themeOptions.forEach { (modeValue, label) ->
                 FilterChip(
                     selected = settings.themeMode == modeValue,
@@ -1878,7 +1879,7 @@ fun SettingsScreen(
                     text.take(12000),
                     fontFamily = FontFamily.Monospace,
                     style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    modifier = Modifier.verticalScroll(rememberTopScrollState()),
                 )
             },
             confirmButton = {

@@ -46,7 +46,7 @@ appears in the app and the new APK downloads and installs inbuilt
 | Mode | How it talks to the target | USB popup |
 | --- | --- | --- |
 | **Root** | Bundled official adb/fastboot binaries run through `su` | No |
-| **Shizuku** | Same binaries in a Shizuku privileged process (falls back to the in-app engine when Shizuku runs as shell) | Only if fallback is needed |
+| **Shizuku (Beta)** | Same binaries in a Shizuku privileged process (falls back to the in-app engine when Shizuku runs as shell) | Only if fallback is needed |
 | **Non-root** | In-app USB ADB/fastboot protocol engine with RSA key authentication | Once per device |
 
 All three modes share the same screens, jobs, progress and logs.
@@ -70,12 +70,26 @@ All three modes share the same screens, jobs, progress and logs.
   confirmation before dangerous commands
 - **Payload / OTA Inspector**: open an OTA zip, see the partitions inside
   `payload.bin`, extract only the ones you need
+- **Firmware Extractor** (Tools tab): paste a firmware/OTA link and extract
+  only the partitions you pick (for example `boot.img`) without downloading
+  the full file — saved to `Download/SuperFlasher`
+- **Patch boot (root)** (Tools tab): patch a `boot.img` with Magisk, APatch
+  or FolkPatch directly in the app, no downloads, then flash it; includes a
+  searchable guide for other root solutions
+- **Connect phone on Wi-Fi**: search for phones on the same Wi-Fi (easiest),
+  pair with a 6-digit code or QR code, auto-reconnect, and control the other
+  phone — live full-screen screen view with tap, swipe and press-and-hold,
+  volume/power/home/back buttons, send/take files, install apps, screenshot
+  and phone logs
 - **Rescue Doctor**, recovery stuck/black-screen fix, partition viewer,
-  app manager / debloat, live logcat, screenshot, wireless ADB, backup
+  app manager / debloat, live logcat, screenshot and backup
 - Real device-state detection (ADB, recovery, sideload, fastboot,
   fastbootd, BROM, EDL) with a live state chip over job popups and a
   blurred background while flashing
-- Pull-to-refresh and a draggable scroll bar on every list
+- Pull-to-refresh, a draggable scroll bar on every list, and every screen
+  opens from the top
+- Blur effects can be turned off in Settings for low-end phones; the app
+  suggests this itself after repeated crashes
 - **Inbuilt updates** from GitHub Releases
 
 ## Screenshots

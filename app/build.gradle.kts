@@ -16,8 +16,8 @@ android {
         applicationId = "com.shivrajtode.superflasher"
         minSdk = 26
         targetSdk = 34
-        versionCode = 36
-        versionName = "1.0.1-beta"
+        versionCode = 46
+        versionName = "1.0.2-beta"
     }
 
     signingConfigs {
@@ -96,6 +96,8 @@ dependencies {
 implementation("top.yukonga.miuix.kmp:miuix-ui-android:0.9.4")
     implementation("dev.rikka.shizuku:api:13.1.5")
     implementation("dev.rikka.shizuku:provider:13.1.5")
+    // QR code generation for Wireless ADB pairing (Apache-2.0).
+    implementation("com.google.zxing:core:3.5.3")
 
     // Payload/OTA extraction codecs (pure Java).
     implementation("org.tukaani:xz:1.10")

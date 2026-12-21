@@ -166,7 +166,7 @@ fun InstalledAppsPicker(
                         },
                         modifier = Modifier.fillMaxSize(),
                     ) {
-                    FastScrollLazy { fsState -> LazyColumn(state = fsState, modifier = Modifier.fillMaxSize(),
+                    FastScrollLazy(resetKey = query + "|" + showSystem) { fsState -> LazyColumn(state = fsState, modifier = Modifier.fillMaxSize(),
                         verticalArrangement = Arrangement.spacedBy(2.dp),
                         // Room so the floating Install pill never hides a row.
                         contentPadding = PaddingValues(bottom = if (selectedApps.isEmpty()) 8.dp else 92.dp),
@@ -237,7 +237,7 @@ private fun HostAppRow(app: HostApp, checked: Boolean, onClick: () -> Unit) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         // Small tick box at the left of every app; row tap toggles too.
-        Checkbox(checked = checked, onCheckedChange = { onClick() })
+        Checkbox(checked = checked, onCheckedChange = null) // row tap toggles once (vc44 double-toggle fix)
 
         val bmp = iconState.value
         if (bmp != null) {

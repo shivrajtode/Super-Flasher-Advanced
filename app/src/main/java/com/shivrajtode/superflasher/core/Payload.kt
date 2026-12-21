@@ -32,7 +32,13 @@ object Payload {
         val name: String,
         val sizeBytes: Long,
         val operations: List<Operation>,
+        /** SHA-256 of the finished image from PartitionInfo, if present. */
+        val hashHex: String? = null,
     ) {
+        /** Bytes that must be downloaded from the payload data area. */
+        val downloadBytes: Long
+            get() = operations.filter { it.type != 6 && it.type != 7 }
+                .sumOf { it.dataLength }
         val supported: Boolean get() = operations.all { it.supported }
         val unsupportedOps: List<String>
             get() = operations.filter { !it.supported }.map { it.typeName }.distinct()
@@ -162,6 +168,7 @@ object Payload {
         val r = ProtoReader(bytes)
         var name = ""
         var newSize = 0L
+        var hashHex: String? = null
         val ops = mutableListOf<Operation>()
         while (r.hasNext()) {
             val (field, wire) = r.tag()
@@ -172,7 +179,12 @@ object Payload {
                     val info = ProtoReader(r.bytes())
                     while (info.hasNext()) {
                         val (f, w) = info.tag()
-                        if (f == 1) newSize = info.varint() else info.skip(w)
+                        when (f) {
+                            1 -> newSize = info.varint()
+                            2 -> hashHex = info.bytes()
+                                .joinToString("") { "%02x".format(it) }
+                            else -> info.skip(w)
+                        }
                     }
                 }
                 8 -> ops += parseOperation(r.bytes())
@@ -184,7 +196,7 @@ object Payload {
                 .maxOfOrNull { it.startBlock + it.numBlocks } ?: 0
             newSize = maxBlock * blockSize
         }
-        return Partition(name, newSize, ops)
+        return Partition(name, newSize, ops, hashHex)
     }
 
     fun parseManifest(manifestBytes: ByteArray, dataBaseOffset: Long): Manifest {
@@ -302,6 +314,116 @@ object Payload {
             output.write(mem!!, 0, size.toInt())
         }
         image.close()
+        return size
+    }
+
+    /** Header fields from the first 24 bytes (remote range fetch). */
+    data class Header(val manifestSize: Long, val signatureSize: Long)
+
+    fun parseHeader(header: ByteArray): Header {
+        require(header.size >= 24) { "Short payload header" }
+        val magic = String(header.copyOfRange(0, 4), Charsets.US_ASCII)
+        require(magic == "CrAU") { "Not a payload.bin (magic $magic)" }
+        val bb = ByteBuffer.wrap(header).order(ByteOrder.BIG_ENDIAN)
+        bb.position(4)
+        val version = bb.long
+        val manifestSize = bb.long
+        require(version == 2L) { "Unsupported payload version $version" }
+        require(manifestSize in 1..(64 * 1024 * 1024)) { "Bad manifest size $manifestSize" }
+        val sigSize = bb.int.toLong() and 0xFFFFFFFFL
+        return Header(manifestSize, sigSize)
+    }
+
+    fun sha256Hex(file: File): String {
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { input ->
+            val buf = ByteArray(256 * 1024)
+            while (true) {
+                val r = input.read(buf)
+                if (r < 0) break
+                digest.update(buf, 0, r)
+            }
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    /**
+     * Streaming extract to [dest]: blobs come from [openBlob] (local file
+     * slice or remote HTTP range), decompression streams straight into the
+     * destination extents, so multi-GB system images never sit in memory.
+     * Verifies the manifest SHA-256 when present.
+     */
+    fun extractPartitionToFile(
+        manifest: Manifest,
+        partition: Partition,
+        dest: File,
+        openBlob: (Operation) -> java.io.InputStream,
+        cancelled: () -> Boolean = { false },
+    ): Long {
+        require(partition.supported) {
+            "Partition ${partition.name} uses unsupported ops: ${partition.unsupportedOps.joinToString()}"
+        }
+        val blockSize = manifest.blockSize
+        val totalBlocks = partition.operations.flatMap { it.dstExtents }
+            .maxOfOrNull { it.startBlock + it.numBlocks } ?: 0
+        val size = if (partition.sizeBytes > 0) partition.sizeBytes else totalBlocks * blockSize
+        dest.parentFile?.mkdirs()
+        RandomAccessFile(dest, "rw").use { raf ->
+            raf.setLength(0)
+            raf.setLength(size) // sparse zeros for ZERO/DISCARD/gaps
+            val channel = raf.channel
+            for (op in partition.operations) {
+                if (cancelled()) throw IllegalStateException("Cancelled")
+                if (op.type == 6 || op.type == 7) continue
+                val raw = openBlob(op)
+                val decoded: java.io.InputStream = when (op.type) {
+                    0 -> raw
+                    8 -> org.tukaani.xz.XZInputStream(raw)
+                    1 -> org.apache.commons.compress.compressors.bzip2
+                        .BZip2CompressorInputStream(raw)
+                    14 -> org.brotli.dec.BrotliInputStream(raw)
+                    else -> throw IllegalStateException("Unsupported op ${op.typeName}")
+                }
+                decoded.use { input ->
+                    var extentIndex = 0
+                    var extentPos = 0L // bytes written inside current extent
+                    val buf = ByteArray(256 * 1024)
+                    while (true) {
+                        if (cancelled()) throw IllegalStateException("Cancelled")
+                        val r = input.read(buf)
+                        if (r < 0) break
+                        var off = 0
+                        while (off < r) {
+                            if (extentIndex >= op.dstExtents.size) {
+                                off = r // extra padding beyond extents: drop
+                                break
+                            }
+                            val extent = op.dstExtents[extentIndex]
+                            val extentBytes = extent.numBlocks * blockSize
+                            val take = minOf(extentBytes - extentPos, (r - off).toLong()).toInt()
+                            if (take > 0) {
+                                val bb = ByteBuffer.wrap(buf, off, take)
+                                var pos = extent.startBlock * blockSize + extentPos
+                                while (bb.hasRemaining()) pos += channel.write(bb, pos)
+                                extentPos += take
+                                off += take
+                            }
+                            if (extentPos >= extentBytes) {
+                                extentIndex++
+                                extentPos = 0
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        val expected = partition.hashHex
+        if (!expected.isNullOrBlank() && expected.length == 64) {
+            val actual = sha256Hex(dest)
+            require(actual.equals(expected, ignoreCase = true)) {
+                "SHA-256 mismatch for ${partition.name}: manifest $expected, extracted $actual"
+            }
+        }
         return size
     }
 }

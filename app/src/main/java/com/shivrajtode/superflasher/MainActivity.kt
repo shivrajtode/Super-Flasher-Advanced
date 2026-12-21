@@ -86,6 +86,7 @@ private class CrashLogger(
 ) : Thread.UncaughtExceptionHandler {
     override fun uncaughtException(thread: Thread, error: Throwable) {
         try {
+            com.shivrajtode.superflasher.core.CrashGuard.recordCrash(context)
             val dir = File(context.filesDir, "logs").apply { mkdirs() }
             val file = File(dir, "crash-${System.currentTimeMillis()}.log")
             java.io.PrintWriter(FileOutputStream(file, true)).use { out ->

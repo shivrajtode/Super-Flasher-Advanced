@@ -3,8 +3,6 @@ package com.shivrajtode.superflasher.core
 import android.content.Context
 import android.content.pm.PackageManager
 import rikka.shizuku.Shizuku
-import java.io.BufferedReader
-import java.io.InputStreamReader
 import java.util.concurrent.TimeUnit
 
 /**
@@ -23,18 +21,23 @@ object Privilege {
                 .redirectErrorStream(true)
                 .start()
             val output = StringBuilder()
-            val reader = Thread {
-                BufferedReader(InputStreamReader(process.inputStream)).useLines { lines ->
-                    lines.forEach { output.appendLine(it) }
-                }
+            // Safe reader: destroy-on-timeout races readLine with
+            // InterruptedIOException; that must never crash the app.
+            val reader = ProcessLineRunner.startReader(process) { line ->
+                synchronized(output) { output.appendLine(line) }
             }
-            reader.start()
             val finished = process.waitFor(timeoutSec, TimeUnit.SECONDS)
             if (!finished) {
-                process.destroyForcibly()
+                ProcessLineRunner.destroyQuietly(process)
+                ProcessLineRunner.closeStreamsQuietly(process)
+                reader.join(1000)
                 return ShellResult(-1, "Timed out waiting for root. $output")
             }
             reader.join(2000)
+            if (reader.isAlive) {
+                ProcessLineRunner.closeStreamsQuietly(process)
+                reader.join(500)
+            }
             ShellResult(process.exitValue(), output.toString().trim())
         } catch (e: Exception) {
             ShellResult(-1, e.message ?: "su failed")

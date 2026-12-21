@@ -144,6 +144,7 @@ class CountingProgressTicker(
             emitLocked(counter.displayedBytes, System.currentTimeMillis(), force = true)
         }
         thread = Thread({
+          try {
             while (running) {
                 try { Thread.sleep(tickMs) } catch (e: InterruptedException) { break }
                 if (!running) break
@@ -154,6 +155,9 @@ class CountingProgressTicker(
                     }
                 }
             }
+          } catch (_: Throwable) {
+            // Ticker is cosmetic; never take the app down with it.
+          }
         }, "counting-progress").apply { isDaemon = true; start() }
     }
 
@@ -198,6 +202,11 @@ class CountingProgressTicker(
     private fun emitLocked(done: Long, nowMs: Long, force: Boolean = false) {
         if (!force && done == lastEmitted) return
         lastEmitted = done
-        emit(done, counter.totalBytes, counter.etaSeconds(nowMs))
+        try {
+            emit(done, counter.totalBytes, counter.etaSeconds(nowMs))
+        } catch (_: Throwable) {
+            // Progress UI/notification failure must never crash the
+            // ticker thread or the transfer calling onPercent/onBytes.
+        }
     }
 }

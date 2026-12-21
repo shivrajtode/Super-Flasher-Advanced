@@ -318,7 +318,7 @@ fun SetupScreen(
         )
         StepCard(
             5, "Choose mode",
-            "Root and Shizuku ask for their permission popup right away. Non-root works over USB only.",
+            "Root and Shizuku (Beta) ask for their permission popup right away. Shizuku mode is still in beta testing. Non-root works over USB only.",
             done = false, grantLabel = "",
             onGrant = {},
             extra = {
@@ -327,7 +327,7 @@ fun SetupScreen(
                 Text(
                     when (mode) {
                         Mode.ROOT -> "Root selected. The superuser popup decides access."
-                        Mode.SHIZUKU -> "Shizuku selected. Allow the Shizuku popup to continue."
+                        Mode.SHIZUKU -> "Shizuku (Beta) selected — this mode is still in beta testing. Allow the Shizuku popup to continue."
                         Mode.NON_ROOT -> "Non-root selected. Everything runs over the USB protocol engine."
                     },
                     style = MaterialTheme.typography.bodySmall,

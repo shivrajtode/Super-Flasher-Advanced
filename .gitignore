@@ -5,7 +5,4 @@ local.properties
 build/
 app/build/
 app/src/main/jniLibs/
-
-files/
-LEARNING-UIUX.md
-*.apk
+app/src/main/assets/rootpatch/

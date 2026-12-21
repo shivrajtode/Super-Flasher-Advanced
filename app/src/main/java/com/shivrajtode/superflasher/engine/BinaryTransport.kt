@@ -160,7 +160,7 @@ class BinaryTransport(context: Context) {
                     }
                     segments.finish()
                 }
-            } catch (_: Exception) { }
+            } catch (_: Throwable) { }
         }, "binary-root-probe").apply { isDaemon = true; start() }
         try {
             while (!process.waitFor(200, TimeUnit.MILLISECONDS)) {
@@ -211,8 +211,10 @@ class BinaryTransport(context: Context) {
                     }
                     segments.finish()
                 }
-            } catch (e: Exception) {
-                readerError.set(e)
+            } catch (e: Throwable) {
+                // Cancel destroys the process mid-read: that race is
+                // reported via ctx cancellation, not as a reader error.
+                if (ctx?.cancelled() != true && e is Exception) readerError.set(e)
             }
         }, "binary-root-output").apply { isDaemon = true }
         try {
@@ -235,6 +237,124 @@ class BinaryTransport(context: Context) {
                 reader.join(500)
             }
         }
+    }
+
+    /**
+     * Wireless ADB through the bundled official adb binary, running as
+     * the app uid (network only, no USB, no root/Shizuku needed).
+     *
+     * Android 11+ Wireless debugging is TLS + SPAKE2 pairing; the
+     * in-app plain protocol cannot speak it (target replies STLS,
+     * vc41 failure). The official binary already implements pairing,
+     * TLS connect and mDNS, and persists its RSA key + TLS cert under
+     * HOME/.android, so pairing survives restarts. Its own server
+     * port + HOME keep it apart from the Root (5039) and Shizuku
+     * (5040) USB servers: never share a server across uids/HOMEs.
+     * [stdin] carries the pairing code/password so secrets never
+     * appear in process arguments or logs.
+     */
+    fun runWirelessAdb(
+        ctx: JobContext?,
+        args: List<String>,
+        timeoutMs: Long = 60_000,
+        stdin: String? = null,
+        onLine: ((String) -> Unit)? = null,
+        progressPercent: ((Int) -> Unit)? = null,
+        stdoutFile: File? = null,
+        cancelled: () -> Boolean = { false },
+    ): Result {
+        runLock.lock()
+        try {
+            ctx?.checkCancelled()
+            if (cancelled()) throw JobCancelledException()
+            val home = File(context.filesDir, "adbhome-wireless").apply { mkdirs() }
+            stdoutFile?.parentFile?.mkdirs()
+            val output = OutputCollector(ctx, onLine, progressPercent)
+            val builder = ProcessBuilder(listOf(adbPath.absolutePath) + args)
+            if (stdoutFile != null) {
+                // Raw binary stdout (screenshot PNG) straight to file;
+                // only stderr is collected as text.
+                builder.redirectOutput(stdoutFile)
+                builder.redirectError(ProcessBuilder.Redirect.PIPE)
+            } else {
+                builder.redirectErrorStream(true)
+            }
+            builder.environment()["HOME"] = home.absolutePath
+            builder.environment()["TMPDIR"] = context.cacheDir.absolutePath
+            builder.environment()["ANDROID_ADB_SERVER_PORT"] = WIRELESS_ADB_PORT
+            // mDNS (pairing/connect discovery) needs the openscreen
+            // backend on some builds; harmless where already default.
+            builder.environment()["ADB_MDNS_OPENSCREEN"] = "1"
+            val process = builder.start()
+            val started = System.nanoTime()
+            val reader = Thread({
+                try {
+                    val source = if (stdoutFile != null) process.errorStream else process.inputStream
+                    InputStreamReader(source, Charsets.UTF_8).use { stream ->
+                        val segments = SegmentReader(output::line)
+                        val buffer = CharArray(4096)
+                        while (true) {
+                            val count = stream.read(buffer)
+                            if (count < 0) break
+                            segments.append(CharBuffer.wrap(buffer, 0, count))
+                        }
+                        segments.finish()
+                    }
+                } catch (_: Throwable) {
+                    // Cancel/destroy race: reported via ctx, never a crash.
+                }
+            }, "wireless-adb-output").apply {
+                isDaemon = true
+                setUncaughtExceptionHandler { _, _ -> }
+                start()
+            }
+            try {
+                if (stdin != null) {
+                    try {
+                        process.outputStream.write((stdin + "\n").toByteArray(Charsets.UTF_8))
+                        process.outputStream.flush()
+                    } catch (_: Throwable) { }
+                }
+                try { process.outputStream.close() } catch (_: Throwable) { }
+                ctx?.onCancel { try { process.destroyForcibly() } catch (_: Exception) {} }
+                while (true) {
+                    // vc43: screen-level cancel (QR pairing) must kill the
+                    // adb process too, not just the coroutine waiting on it.
+                    if (ctx?.cancelled() == true || cancelled()) {
+                        try { process.destroyForcibly() } catch (_: Exception) {}
+                        throw JobCancelledException()
+                    }
+                    if (timedOut(started, timeoutMs)) throw timeout(adbPath, args, timeoutMs)
+                    if (process.waitFor(200, TimeUnit.MILLISECONDS)) break
+                }
+                reader.join(2_000)
+                ctx?.checkCancelled()
+                return Result(process.exitValue(), output.text())
+            } finally {
+                ctx?.onCancel {}
+                try { if (process.isAlive) process.destroyForcibly() } catch (_: Exception) {}
+                if (reader.isAlive) {
+                    try { process.inputStream.close() } catch (_: Exception) {}
+                    reader.join(500)
+                }
+            }
+        } finally { runLock.unlock() }
+    }
+
+    /**
+     * Start a long-running wireless adb stream (screenrecord H.264).
+     * Deliberately does NOT hold runLock: tap/swipe/key commands must
+     * run while the video streams. Caller owns + destroys process.
+     */
+    fun startWirelessStream(args: List<String>): Process {
+        val home = File(context.filesDir, "adbhome-wireless").apply { mkdirs() }
+        val builder = ProcessBuilder(listOf(adbPath.absolutePath) + args)
+        builder.redirectError(ProcessBuilder.Redirect.to(File("/dev/null")))
+        builder.environment()["HOME"] = home.absolutePath
+        builder.environment()["TMPDIR"] = context.cacheDir.absolutePath
+        builder.environment()["ANDROID_ADB_SERVER_PORT"] = WIRELESS_ADB_PORT
+        builder.environment()["ADB_MDNS_OPENSCREEN"] = "1"
+        return builder.start()
     }
 
     /** Callbacks never take bindLock: the IO caller holds it while awaiting the binder. */
@@ -320,8 +440,8 @@ class BinaryTransport(context: Context) {
                     }
                     reply.readException()
                     exitCode.set(reply.readInt())
-                } catch (e: Exception) {
-                    workerError.set(e)
+                } catch (e: Throwable) {
+                    if (e is Exception) workerError.set(e)
                 } finally {
                     reply.recycle()
                     data.recycle()
@@ -516,5 +636,7 @@ class BinaryTransport(context: Context) {
         // uids/HOMEs (root-started server reused by shell client dropped
         // the vc13 Shizuku sideload at 11%).
         const val SHIZUKU_ADB_PORT = "5040"
+        // Wireless (app uid, TLS pairing keys in adbhome-wireless).
+        const val WIRELESS_ADB_PORT = "5038"
     }
 }
