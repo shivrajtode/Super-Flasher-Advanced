@@ -1,0 +1,11 @@
+private/
+*.keystore
+local.properties
+.gradle/
+build/
+app/build/
+app/src/main/jniLibs/
+
+files/
+LEARNING-UIUX.md
+*.apk

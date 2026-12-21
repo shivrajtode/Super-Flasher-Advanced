@@ -1,0 +1,12 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp"
+    android:viewportWidth="24" android:viewportHeight="24">
+    <!-- Arch A silhouette, white on transparent, padded for status bar -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:fillType="evenOdd"
+        android:pathData="M12,3.2 C8.6,3.2 5.8,6.2 5.8,10.2 L5.8,20.8 L9.2,20.8 L9.2,12.6 C9.2,10.4 10.4,8.8 12,8.8 C13.6,8.8 14.8,10.4 14.8,12.6 L14.8,20.8 L18.2,20.8 L18.2,10.2 C18.2,6.2 15.4,3.2 12,3.2 Z M12,13.4 L10.6,16.8 L13.4,16.8 Z"/>
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M19.6,4.4 m-1.5,0 a1.5,1.5 0 1,0 3,0 a1.5,1.5 0 1,0 -3,0"/>
+</vector>

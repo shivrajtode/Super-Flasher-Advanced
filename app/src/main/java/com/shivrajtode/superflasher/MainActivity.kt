@@ -1,0 +1,101 @@
+package com.shivrajtode.superflasher
+
+import android.content.Context
+import android.content.Intent
+import android.os.Build
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.core.view.doOnPreDraw
+import com.shivrajtode.superflasher.ui.SuperFlasherApp
+import java.io.File
+import java.io.FileOutputStream
+import java.time.Instant
+import kotlin.system.exitProcess
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        val previous = Thread.getDefaultUncaughtExceptionHandler()
+        if (previous !is CrashLogger) {
+            Thread.setDefaultUncaughtExceptionHandler(CrashLogger(applicationContext, previous))
+        }
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        // Fast cold start: no engine/USB/network work before first frame.
+        setContent { SuperFlasherApp() }
+        window.decorView.doOnPreDraw { view ->
+            view.post { reportFullyDrawn() }
+        }
+        maybeStartDemoJob(intent)
+        maybeShowDemoUpdate(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        maybeStartDemoJob(intent)
+        maybeShowDemoUpdate(intent)
+    }
+
+    // Smoke-test hook (explicit intent extra only): show the update
+    // popup with sample data so screenshots can capture it.
+    private fun maybeShowDemoUpdate(intent: Intent?) {
+        if (intent?.getBooleanExtra("demo_update", false) == true) {
+            com.shivrajtode.superflasher.ui.UpdateUiState.demoRelease =
+                com.shivrajtode.superflasher.core.Updater.Release(
+                    version = "1.1.0",
+                    name = "Super Flasher Advanced v1.1.0",
+                    notes = "- Faster sideload verify\n- New file picker animations\n- Bug fixes",
+                    apkUrl = "https://example.invalid/app.apk",
+                    apkSize = 29_000_000,
+                    pageUrl = "",
+                )
+        }
+    }
+
+    // Smoke-test hook (explicit intent extra only): fake 90s job to
+    // prove wavy notification, bubble metadata and background survival.
+    private fun maybeStartDemoJob(intent: Intent?) {
+        if (intent?.getBooleanExtra("demo_job", false) == true) {
+            val jobs = com.shivrajtode.superflasher.core.JobManager.get(applicationContext)
+            if (!jobs.isRunning()) {
+                // Demo push job (smoke only, explicit intent extra): proves
+                // push MB/total + % progress in dialog + wavy notification.
+                jobs.run("Sideload rom.zip") { ctx ->
+                    val total = 1925617505L
+                    for (pct in 0..100 step 2) {
+                        ctx.checkCancelled()
+                        val done = total * pct / 100
+                        ctx.progress(done, total,
+                            "Sending zip \u00b7 " + com.shivrajtode.superflasher.engine.PushProgress.label(done, total))
+                        if (pct % 20 == 0) ctx.log(
+                            "${com.shivrajtode.superflasher.engine.PushProgress.label(done, total)} ($pct%)")
+                        Thread.sleep(900)
+                    }
+                    "Sideload installed (recovery reported DONEDONE)."
+                }
+            }
+        }
+    }
+}
+
+private class CrashLogger(
+    private val context: Context,
+    private val previous: Thread.UncaughtExceptionHandler?,
+) : Thread.UncaughtExceptionHandler {
+    override fun uncaughtException(thread: Thread, error: Throwable) {
+        try {
+            val dir = File(context.filesDir, "logs").apply { mkdirs() }
+            val file = File(dir, "crash-${System.currentTimeMillis()}.log")
+            java.io.PrintWriter(FileOutputStream(file, true)).use { out ->
+                out.println("${Instant.now()} SDK ${Build.VERSION.SDK_INT} thread=${thread.name}")
+                error.printStackTrace(out)
+            }
+        } catch (_: Throwable) {
+            // Always pass the original failure to Android, even if logging fails.
+        } finally {
+            if (previous != null) previous.uncaughtException(thread, error) else exitProcess(1)
+        }
+    }
+}
