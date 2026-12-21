@@ -147,6 +147,13 @@ scan the QR code below:
 [MIT](LICENSE) — see the LICENSE file. Bundled platform-tools binaries
 remain under the Apache License 2.0.
 
+## Related projects
+
+More flashing tools by the same developer:
+
+- **[FlashKit Desktop](https://github.com/shivrajtode/Flashkit-Desktop)** — Flash, sideload and rescue Android devices over USB from your Windows PC — one universal exe, no install. [![Stars](https://img.shields.io/github/stars/shivrajtode/Flashkit-Desktop?style=flat-square)](https://github.com/shivrajtode/Flashkit-Desktop/stargazers)
+- **[FlashKit (Termux)](https://github.com/shivrajtode/flashkit)** — Flash, sideload and rescue a second Android device over OTG from a rooted phone, powered by Termux. [![Stars](https://img.shields.io/github/stars/shivrajtode/flashkit?style=flat-square)](https://github.com/shivrajtode/flashkit/stargazers)
+
 <br>
 
 <div align="center">
