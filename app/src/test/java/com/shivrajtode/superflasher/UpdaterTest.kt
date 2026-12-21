@@ -33,6 +33,25 @@ class UpdaterTest {
         assertTrue(rel.notes.contains("Faster"))
     }
 
+    @Test fun betaPrereleasesAreFoundInReleasesList() {
+        val json = """
+            [{"tag_name":"v1.0.1-beta","prerelease":true,"name":"Beta",
+              "body":"beta","html_url":"https://example.invalid/b",
+              "assets":[{"name":"SuperFlasherAdvanced-v1.0.1-beta.apk",
+                "browser_download_url":"https://example.invalid/beta.apk","size":99}]},
+             {"tag_name":"v1.0.0","prerelease":true,"name":"Beta",
+              "body":"beta","html_url":"https://example.invalid/a",
+              "assets":[{"name":"SuperFlasherAdvanced-v1.0.0.apk",
+                "browser_download_url":"https://example.invalid/old.apk","size":98}]},
+             {"tag_name":"v9.9.9","draft":true,"assets":[
+               {"name":"x.apk","browser_download_url":"https://example.invalid/x.apk","size":1}]}]
+        """.trimIndent()
+        val rel = Updater.parseReleases(json)!!
+        assertEquals("1.0.1-beta", rel.version)
+        assertTrue(Updater.isNewer(rel.version, "1.0.0"))
+        assertFalse(Updater.isNewer(rel.version, "1.0.1-beta"))
+    }
+
     @Test fun parseReleaseWithoutApkIsNull() {
         assertNull(Updater.parseRelease("""{"tag_name":"v9.9.9","assets":[]}"""))
     }
