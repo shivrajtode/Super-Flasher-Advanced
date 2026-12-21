@@ -1796,7 +1796,7 @@ fun SettingsScreen(
         )
         ListItem(
             headlineContent = { Text("Check for updates") },
-            supportingContent = { Text("Inbuilt update from GitHub Releases") },
+            supportingContent = { Text("Beta testing phase · inbuilt update from GitHub Releases") },
             leadingContent = { Icon(Icons.Filled.Refresh, null) },
             modifier = Modifier.clickable(onClick = { UpdateUiState.requestManualCheck() }),
         )
