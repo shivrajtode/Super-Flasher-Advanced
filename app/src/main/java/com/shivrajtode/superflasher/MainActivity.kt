@@ -68,7 +68,7 @@ class MainActivity : ComponentActivity() {
                         ctx.checkCancelled()
                         val done = total * pct / 100
                         ctx.progress(done, total,
-                            "Sending zip \u00b7 " + com.shivrajtode.superflasher.engine.PushProgress.label(done, total))
+                            "Sending zip \u00b7 " + String.format("%.1f MB / %.2f GB", done / 1_000_000.0, total / 1_000_000_000.0))
                         if (pct % 20 == 0) ctx.log(
                             "${com.shivrajtode.superflasher.engine.PushProgress.label(done, total)} ($pct%)")
                         Thread.sleep(900)

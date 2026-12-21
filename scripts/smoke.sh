@@ -105,6 +105,7 @@ adb shell input keyevent 4; sleep 1
 adb shell input tap 950 2160; sleep 2
 for i in 1 2 3; do adb shell input swipe 540 1800 540 700 400; sleep 1; done
 tap_text "About" || true; sleep 3; shot 33-about
+for i in 1 2 3; do adb shell input swipe 540 1800 540 700 400; sleep 1; done
 tap_text "Buy Me a Coffee" || true; sleep 4; shot 34-coffee-qr
 adb shell input keyevent 4; sleep 1
 # Update popup (demo extra, sample data)
