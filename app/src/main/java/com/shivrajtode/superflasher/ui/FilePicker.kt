@@ -11,7 +11,6 @@ import androidx.compose.animation.core.tween
 import android.os.Build
 import android.os.Environment
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -212,7 +211,7 @@ fun InAppFilePicker(
                             Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Up",
                             modifier = Modifier.size(40.dp).clip(CircleShape)
                                 .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                                .clickable { navigateTo(dir.parentFile ?: root) }
+                                .appClickable { navigateTo(dir.parentFile ?: root) }
                                 .padding(8.dp),
                         )
                         Spacer(Modifier.width(10.dp))
@@ -230,7 +229,7 @@ fun InAppFilePicker(
                         Icons.Filled.Close, contentDescription = "Close",
                         modifier = Modifier.size(40.dp).clip(CircleShape)
                             .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                            .clickable(onClick = onDismiss)
+                            .appClickable(onClick = onDismiss)
                             .padding(8.dp),
                     )
                 }
@@ -279,6 +278,9 @@ fun InAppFilePicker(
                     Card(
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
                         modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                    
+                        elevation = CardDefaults.cardElevation(defaultElevation = appCardElevation()),
+                        border = appCardBorder(),
                     ) {
                         Text(
                             "All-files access is off, so some folders may look empty. Grant it in Storage tab > Grant access, then come back.",
@@ -301,7 +303,7 @@ fun InAppFilePicker(
                         supportingContent = {
                             Text("Previous folder · $pickerParent", style = MaterialTheme.typography.bodySmall, maxLines = 1)
                         },
-                        modifier = Modifier.clickable { navigateTo(File(pickerParent)) },
+                        modifier = Modifier.appClickable { navigateTo(File(pickerParent)) },
                     )
                 }
                 Box(
@@ -364,7 +366,7 @@ fun InAppFilePicker(
                                 },
                                 modifier = Modifier
                                     .alpha(if (match) 1f else 0.45f)
-                                    .clickable(enabled = entry.isDir || match) {
+                                    .appClickable(enabled = entry.isDir || match) {
                                         if (entry.isDir) {
                                             navigateTo(file)
                                         } else {

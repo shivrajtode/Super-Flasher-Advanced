@@ -3,7 +3,6 @@ package com.shivrajtode.superflasher.ui
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
@@ -232,7 +231,7 @@ private fun HostAppRow(app: HostApp, checked: Boolean, onClick: () -> Unit) {
                 else MaterialTheme.colorScheme.surface,
                 RoundedCornerShape(12.dp),
             )
-            .clickable { onClick() }
+            .appClickable { onClick() }
             .padding(horizontal = 4.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

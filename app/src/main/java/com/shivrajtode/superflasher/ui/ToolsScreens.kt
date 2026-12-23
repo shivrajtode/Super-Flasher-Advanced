@@ -9,7 +9,6 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -44,6 +43,18 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.runtime.Composable
@@ -175,6 +186,9 @@ fun RescueDoctorScreen(deps: AppDeps, onBack: () -> Unit, onOpenAction: (String)
                 Modifier.fillMaxWidth(),
                 shape = MaterialTheme.shapes.extraLarge,
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
+            
+                elevation = CardDefaults.cardElevation(defaultElevation = appCardElevation()),
+                border = appCardBorder(),
             ) {
                 Column(Modifier.padding(18.dp)) {
                     Text(v.state, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
@@ -289,7 +303,7 @@ fun PayloadScreen(deps: AppDeps, onBack: () -> Unit) {
                 )
                 Spacer(Modifier.height(8.dp))
                 FastScrollLazy(Modifier.weight(1f), resetKey = sourceFile?.absolutePath) { fsState -> LazyColumn(state = fsState, modifier = Modifier.fillMaxSize()) {
-                    items(m.partitions) { part ->
+                    items(m.partitions, key = { it.name }) { part ->
                         ListItem(
                             leadingContent = {
                                 Checkbox(
@@ -312,7 +326,7 @@ fun PayloadScreen(deps: AppDeps, onBack: () -> Unit) {
                                     },
                                 )
                             },
-                            modifier = Modifier.clickable(enabled = part.supported) {
+                            modifier = Modifier.appClickable(enabled = part.supported) {
                                 selected = if (part.name in selected) selected - part.name else selected + part.name
                             },
                         )
@@ -389,38 +403,79 @@ private data class PanelAction(
 )
 
 
-/** One clean arrow section: tap title, only this section opens. */
+/**
+ * One clean arrow section: tap title, only this section opens.
+ * vc52: header ripple is clipped to the card shape (no transparent
+ * rectangle), chevron rotates, content expands/collapses smoothly.
+ */
 @Composable
 fun ArrowSection(
     title: String, subtitle: String, expanded: Boolean,
-    onToggle: () -> Unit, content: @Composable () -> Unit,
+    onToggle: () -> Unit, iconRes: Int? = null,
+    content: @Composable () -> Unit,
 ) {
+    val shape = MaterialTheme.shapes.large
+    val chevron by animateFloatAsState(
+        targetValue = if (expanded) 180f else 0f,
+        animationSpec = tween(220), label = "chevron",
+    )
     Card(
-        Modifier.fillMaxWidth().padding(bottom = 10.dp),
-        shape = MaterialTheme.shapes.large,
+        Modifier.fillMaxWidth().padding(bottom = 10.dp)
+            .animateContentSize(tween(240)),
+        shape = shape,
         colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+            containerColor = if (expanded) MaterialTheme.colorScheme.surfaceContainerHigh
+            else MaterialTheme.colorScheme.surfaceContainerLow),
+        elevation = CardDefaults.cardElevation(defaultElevation = appCardElevation()),
+        border = appCardBorder(),
     ) {
-        Column(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
+        Column(Modifier.clip(shape)) {
             Row(
-                Modifier.fillMaxWidth().clickable { onToggle() }
-                    .padding(vertical = 10.dp),
+                Modifier.fillMaxWidth().clip(shape).appClickable { onToggle() }
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                if (iconRes != null) {
+                    Box(
+                        Modifier.size(40.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(
+                                if (expanded) MaterialTheme.colorScheme.primaryContainer
+                                else MaterialTheme.colorScheme.surfaceContainerHighest),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            painterResource(iconRes), contentDescription = null,
+                            Modifier.size(21.dp),
+                            tint = if (expanded) MaterialTheme.colorScheme.onPrimaryContainer
+                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Spacer(Modifier.width(12.dp))
+                }
                 Column(Modifier.weight(1f)) {
-                    Text(title, fontWeight = FontWeight.SemiBold,
+                    Text(title, fontWeight = if (expanded) FontWeight.Bold else FontWeight.SemiBold,
                         style = MaterialTheme.typography.titleMedium)
+                    Spacer(Modifier.height(2.dp))
                     Text(subtitle, style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 Icon(
-                    if (expanded) Icons.Filled.KeyboardArrowUp
-                    else Icons.Filled.KeyboardArrowDown,
+                    Icons.Filled.KeyboardArrowDown,
                     contentDescription = if (expanded) "Close section" else "Open section",
+                    modifier = Modifier.rotate(chevron),
+                    tint = if (expanded) MaterialTheme.colorScheme.primary
+                    else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
                 )
             }
-            AnimatedVisibility(visible = expanded) {
-                Column(Modifier.padding(bottom = 14.dp)) { content() }
+            AnimatedVisibility(
+                visible = expanded,
+                enter = expandVertically(tween(240)) + fadeIn(tween(200)),
+                exit = shrinkVertically(tween(200)) + fadeOut(tween(140)),
+            ) {
+                Column(Modifier.padding(horizontal = 14.dp).padding(bottom = 14.dp)) {
+                    content()
+                }
             }
         }
     }
@@ -443,6 +498,10 @@ fun WirelessScreen(
     var pairPort by remember { mutableStateOf("") }
     var pairCode by remember { mutableStateOf("") }
     var discovered by remember { mutableStateOf<List<String>>(emptyList()) }
+    // vc50: search flow NEVER asks QR. Unpaired tap -> inline 6-digit
+    // code right in the Search section; pairing port auto-found.
+    var searchPairHost by remember { mutableStateOf<String?>(null) }
+    var searchPairWaiting by remember { mutableStateOf(false) }
     var pairingEndpoints by remember { mutableStateOf<Map<String, Int>>(emptyMap()) }
     val wirelessScroll = rememberTopScrollState() // vc46: fresh entry = top
     var discovering by remember { mutableStateOf(false) }
@@ -529,8 +588,8 @@ fun WirelessScreen(
             }
         }
     }
-    var openSection by remember { mutableStateOf(UiMemory.wirelessOpenSection) }
-    var panelSection by remember { mutableStateOf(UiMemory.wirelessPanelSection) }
+    var openSection by remember { mutableStateOf<String?>(null) } // vc52: user taps, nothing auto-opens
+    var panelSection by remember { mutableStateOf<String?>(null) }
     fun toggleSection(id: String) {
         openSection = if (openSection == id) null else id
         UiMemory.wirelessOpenSection = openSection
@@ -573,6 +632,16 @@ fun WirelessScreen(
                     if (deps.engine.wirelessConnected) {
                         showPairing = false
                         deps.showMessage("Phone connected on Wi-Fi")
+                    } else {
+                        // Paired but connect did not finish: pre-fill IP
+                        // and open manual connect (Search also works,
+                        // no pairing again).
+                        deps.engine.pairedWirelessHost()?.let { h ->
+                            host = h; pairHost = h
+                        }
+                        openSection = "manual"
+                        UiMemory.wirelessOpenSection = "manual"
+                        connectStatus = result
                     }
                 }
             } catch (e: Throwable) {
@@ -587,6 +656,14 @@ fun WirelessScreen(
                     }
                     qrPairing =
                         com.shivrajtode.superflasher.core.WirelessPairing.newQrPairing()
+                    if (!qrCancel.get()) {
+                        // Fallback ready: IP pre-filled, code section open.
+                        deps.engine.pairedWirelessHost()?.let { h ->
+                            host = h; pairHost = h
+                        }
+                        openSection = "code"
+                        UiMemory.wirelessOpenSection = "code"
+                    }
                     refreshConnected()
                 }
             }
@@ -692,26 +769,45 @@ fun WirelessScreen(
                     }
                 }
             } catch (e: Throwable) {
-                // Not paired yet? No QR needed: find pairing service,
-                // pre-fill IP+port, ask ONLY the 6-digit code.
-                val pairingPort = pairingEndpoints[h] ?: runCatching {
-                    deps.engine.discoverPairingEndpoint(h)?.second
-                }.getOrNull()
+                // vc50: NEVER ask QR in search flow. Unpaired -> inline
+                // 6-digit code in THIS section. Pairing service only
+                // appears while the other phone shows the pairing-code
+                // screen, so watch for it and fill the port by itself;
+                // user types only the code. Pairing is remembered.
+                val knownPort = pairingEndpoints[h]
                 withContext(Dispatchers.Main) {
                     connecting = false
-                    if (pairingPort != null && !connectCancel.get()) {
-                        pairHost = h; pairPort = pairingPort.toString()
-                        openSection = "code"; UiMemory.wirelessOpenSection = "code"
-                        codeStatus = "This phone is not paired yet. No QR " +
-                            "scan needed: on the other phone open Wireless " +
-                            "debugging > Pair device with pairing code, " +
-                            "then type only the 6-digit code here."
-                        connectStatus = codeStatus
-                    } else {
-                        connectStatus = if (connectCancel.get()) "Cancelled."
-                        else (e.message ?: "Could not connect. Use the 6-digit code below.")
-                    }
+                    if (!connectCancel.get()) {
+                        pairHost = h
+                        if (knownPort != null) pairPort = knownPort.toString()
+                        searchPairHost = h
+                        openSection = "search"; UiMemory.wirelessOpenSection = "search"
+                        connectStatus = "First time pairing — no QR scan. " +
+                            "On the other phone: Wireless debugging > " +
+                            "Pair device with pairing code. Then type " +
+                            "only the 6-digit code below."
+                    } else connectStatus = "Cancelled."
                     refreshConnected()
+                }
+                if (!connectCancel.get() && knownPort == null) {
+                    withContext(Dispatchers.Main) { searchPairWaiting = true }
+                    val deadline = System.currentTimeMillis() + 120_000
+                    while (System.currentTimeMillis() < deadline &&
+                        !connectCancel.get()) {
+                        val found = runCatching {
+                            deps.engine.discoverPairingEndpoint(h)?.second
+                        }.getOrNull()
+                        if (found != null) {
+                            withContext(Dispatchers.Main) {
+                                pairPort = found.toString()
+                                searchPairWaiting = false
+                                connectStatus = "Phone found. Type only " +
+                                    "the 6-digit code below, then tap Pair."
+                            }
+                            break
+                        }
+                    }
+                    withContext(Dispatchers.Main) { searchPairWaiting = false }
                 }
             }
         }
@@ -822,6 +918,9 @@ fun WirelessScreen(
                     MaterialTheme.colorScheme.surfaceContainerLow
                 },
             ),
+        
+            elevation = CardDefaults.cardElevation(defaultElevation = appCardElevation()),
+            border = appCardBorder(),
         ) {
             Column(Modifier.padding(16.dp)) {
                 Text(
@@ -886,7 +985,7 @@ fun WirelessScreen(
             )
             actions.forEach { action ->
                 ArrowSection(action.title, action.subtitle,
-                    expanded = panelSection == action.id,
+                    expanded = panelSection == action.id, iconRes = action.iconRes,
                     onToggle = { togglePanel(action.id) }) {
                     when (action.id) {
                         "screen" -> {
@@ -941,7 +1040,7 @@ fun WirelessScreen(
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(Modifier.height(10.dp))
 
-            // 1) Search for phones FIRST (Shiva order, proven route)
+            // 1) Search for phones FIRST (user order, proven route)
             ArrowSection("1. Search for phones (easiest)",
                 "Find the phone on this Wi-Fi and tap it",
                 expanded = openSection == "search",
@@ -975,12 +1074,56 @@ fun WirelessScreen(
                     ListItem(
                         headlineContent = { Text(endpoint, fontFamily = FontFamily.Monospace) },
                         supportingContent = { Text("Tap to connect to this phone") },
-                        modifier = Modifier.clickable {
+                        modifier = Modifier.appClickable {
                             startConnectTo(
                                 endpoint.substringBeforeLast(':'),
                                 endpoint.substringAfterLast(':').toIntOrNull() ?: 0)
                         },
                     )
+                }
+                if (searchPairHost != null && !connected) {
+                    Spacer(Modifier.height(12.dp))
+                    Text("Pair this phone (first time only)",
+                        fontWeight = FontWeight.SemiBold)
+                    Text(
+                        if (pairPort.isNotBlank())
+                            "Type only the 6-digit code shown on the other phone."
+                        else if (searchPairWaiting)
+                            "Waiting… open Pair device with pairing code " +
+                                "on the other phone. I will find it by myself."
+                        else "Open Pair device with pairing code on the " +
+                            "other phone, then tap the phone above again.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(
+                        pairCode, { pairCode = it.filter { c -> c.isDigit() }.take(6) },
+                        label = { Text("6-digit code") },
+                        placeholder = { Text("Example: 123456") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    codeStatus?.let {
+                        Spacer(Modifier.height(6.dp)); Text(it)
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Button(
+                        enabled = !codeWaiting && pairPort.isNotBlank() &&
+                            pairCode.length == 6,
+                        onClick = { startCodePairing() },
+                        modifier = Modifier.fillMaxWidth().height(52.dp),
+                    ) { Text(if (codeWaiting) "Pairing…" else "Pair and connect") }
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedButton(
+                        onClick = {
+                            WirelessPairNotification.show(context, searchPairHost)
+                            connectStatus = "Notification sent. Now on the " +
+                                "other phone open Pair device with pairing " +
+                                "code, pull down the notification and enter " +
+                                "the 6-digit code there."
+                        },
+                        modifier = Modifier.fillMaxWidth().height(52.dp),
+                    ) { Text("Pair with notification (like Shizuku)") }
                 }
                 if (!discovering && discovered.isEmpty()) {
                     Spacer(Modifier.height(6.dp))
@@ -996,10 +1139,15 @@ fun WirelessScreen(
                 expanded = openSection == "code",
                 onToggle = { toggleSection("code") }) {
             Text(
-                "On the other phone: Wireless debugging > Pair device with " +
-                    "pairing code. It shows an IP address, a pairing port and " +
-                    "a 6-digit code. Type all three here quickly — the code " +
-                    "stops working after a short time.",
+                "Easy way (like Shizuku):\n" +
+                    "1. Tap \"Pair with notification\" below.\n" +
+                    "2. Other phone: Wireless debugging > Pair device " +
+                    "with pairing code.\n" +
+                    "3. Pull down the notification and enter the " +
+                    "6-digit code there.\n" +
+                    "Pairing + connect happens by itself. No QR scan. " +
+                    "After once, no code again.\n\n" +
+                    "Or type IP, pairing port and code here:",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -1034,6 +1182,17 @@ fun WirelessScreen(
                 Text(it, style = MaterialTheme.typography.bodyMedium)
             }
             Spacer(Modifier.height(12.dp))
+            OutlinedButton(
+                onClick = {
+                    WirelessPairNotification.show(context,
+                        pairHost.ifBlank { host.ifBlank { null } })
+                    codeStatus = "Notification sent. Open Pair device " +
+                        "with pairing code on the other phone, then " +
+                        "enter the 6-digit code in the notification."
+                },
+                modifier = Modifier.fillMaxWidth().height(52.dp),
+            ) { Text("Pair with notification (like Shizuku)") }
+            Spacer(Modifier.height(8.dp))
             if (codeWaiting) {
                 Button(
                     onClick = {
@@ -1124,6 +1283,9 @@ fun WirelessScreen(
                     shape = MaterialTheme.shapes.large,
                     colors = CardDefaults.cardColors(
                         containerColor = androidx.compose.ui.graphics.Color.White),
+                
+                    elevation = CardDefaults.cardElevation(defaultElevation = appCardElevation()),
+                    border = appCardBorder(),
                 ) {
                     Image(
                         bitmap = qrImage.asImageBitmap(),
@@ -1145,7 +1307,8 @@ fun WirelessScreen(
                 ) {
                     CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
                     Spacer(Modifier.width(10.dp))
-                    Text("Waiting…", style = MaterialTheme.typography.bodyMedium)
+                    Text(qrStatus ?: "Waiting…",
+                        style = MaterialTheme.typography.bodyMedium)
                 }
                 Spacer(Modifier.height(8.dp))
                 Button(
@@ -1462,7 +1625,7 @@ fun AppManagerScreen(deps: AppDeps, onBack: () -> Unit) {
                 }
                 Text("${shown.size} packages", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
                 FastScrollLazy(Modifier.weight(1f), resetKey = query + "|" + filter) { fsState -> LazyColumn(state = fsState, modifier = Modifier.fillMaxSize()) {
-                    items(shown) { app ->
+                    items(shown, key = { it.packageName }) { app ->
                         ListItem(
                             leadingContent = {
                                 Icon(
@@ -1479,7 +1642,7 @@ fun AppManagerScreen(deps: AppDeps, onBack: () -> Unit) {
                                         if (app.enabled) "" else " · Disabled",
                                 )
                             },
-                            modifier = Modifier.clickable { selected = app },
+                            modifier = Modifier.appClickable { selected = app },
                         )
                     }
                 } }
@@ -1708,6 +1871,9 @@ fun LogcatScreen(deps: AppDeps, onBack: () -> Unit) {
         Card(
             Modifier.fillMaxWidth().weight(1f),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+        
+            elevation = CardDefaults.cardElevation(defaultElevation = appCardElevation()),
+            border = appCardBorder(),
         ) {
             val scroll = rememberTopScrollState()
             LaunchedEffect(shown.size) { scroll.animateScrollTo(scroll.maxValue) }
@@ -1798,6 +1964,9 @@ fun PartitionsScreen(deps: AppDeps, onBack: () -> Unit) {
             Card(
                 Modifier.fillMaxWidth().weight(1f),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+            
+                elevation = CardDefaults.cardElevation(defaultElevation = appCardElevation()),
+                border = appCardBorder(),
             ) {
                 Text(
                     report ?: "No data yet.",
@@ -1847,7 +2016,7 @@ fun BackupsScreen(deps: AppDeps, onBack: () -> Unit) {
             )
         } else {
             FastScrollLazy(Modifier.weight(1f), resetKey = refreshTick) { fsState -> LazyColumn(state = fsState, modifier = Modifier.fillMaxSize()) {
-                items(backups) { file ->
+                items(backups, key = { it.absolutePath }) { file ->
                     ListItem(
                         leadingContent = {
                             Icon(

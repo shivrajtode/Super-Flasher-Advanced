@@ -10,7 +10,6 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -124,6 +123,9 @@ private fun EmptyStateCard(title: String, body: String, actionLabel: String? = n
         Modifier.fillMaxWidth().padding(top = 24.dp),
         shape = MaterialTheme.shapes.extraLarge,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+    
+        elevation = CardDefaults.cardElevation(defaultElevation = appCardElevation()),
+        border = appCardBorder(),
     ) {
         Column(Modifier.padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Icon(
@@ -412,7 +414,7 @@ fun FilesScreen(deps: AppDeps) {
             if (parent != null) {
                 Icon(
                     Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Up one folder",
-                    modifier = Modifier.size(24.dp).clickable { load(root, parent) },
+                    modifier = Modifier.size(24.dp).appClickable { load(root, parent) },
                 )
                 Spacer(Modifier.width(10.dp))
             }
@@ -425,7 +427,7 @@ fun FilesScreen(deps: AppDeps) {
             }
             Icon(
                 Icons.Filled.Refresh, contentDescription = "Refresh",
-                modifier = Modifier.size(24.dp).clickable { load(root, path, forceDetect = true) },
+                modifier = Modifier.size(24.dp).appClickable { load(root, path, forceDetect = true) },
             )
         }
         Spacer(Modifier.height(10.dp))
@@ -484,7 +486,7 @@ fun FilesScreen(deps: AppDeps) {
                         supportingContent = {
                             Text("Previous folder · $parent", style = MaterialTheme.typography.bodySmall, maxLines = 1)
                         },
-                        modifier = Modifier.clickable { load(root, parent) },
+                        modifier = Modifier.appClickable { load(root, parent) },
                     )
                 }
                 FolderSkeletonRows()
@@ -515,6 +517,9 @@ fun FilesScreen(deps: AppDeps) {
                     Card(
                         shape = MaterialTheme.shapes.large,
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+                    
+                        elevation = CardDefaults.cardElevation(defaultElevation = appCardElevation()),
+                        border = appCardBorder(),
                     ) {
                         Text(it, Modifier.padding(12.dp), style = MaterialTheme.typography.bodySmall)
                     }
@@ -535,7 +540,7 @@ fun FilesScreen(deps: AppDeps) {
                         supportingContent = {
                             Text("Previous folder · $parent", style = MaterialTheme.typography.bodySmall, maxLines = 1)
                         },
-                        modifier = Modifier.clickable { load(root, parent) },
+                        modifier = Modifier.appClickable { load(root, parent) },
                     )
                 }
                 if (visible.isEmpty()) {
@@ -898,7 +903,7 @@ fun StorageScreen(deps: AppDeps) {
             if (dir.absolutePath != root.absolutePath) {
                 Icon(
                     Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Up one folder",
-                    modifier = Modifier.size(24.dp).clickable {
+                    modifier = Modifier.size(24.dp).appClickable {
                         navigateTo(dir.parentFile ?: root)
                     },
                 )
@@ -917,7 +922,7 @@ fun StorageScreen(deps: AppDeps) {
             }
             Icon(
                 Icons.Filled.Search, contentDescription = "Search",
-                modifier = Modifier.size(24.dp).clickable {
+                modifier = Modifier.size(24.dp).appClickable {
                     showSearch = !showSearch
                     if (!showSearch) query = ""
                 },
@@ -926,7 +931,7 @@ fun StorageScreen(deps: AppDeps) {
             Box {
                 Icon(
                     Icons.Filled.MoreVert, contentDescription = "More options",
-                    modifier = Modifier.size(24.dp).clickable { showSortMenu = true },
+                    modifier = Modifier.size(24.dp).appClickable { showSortMenu = true },
                 )
                 DropdownMenu(expanded = showSortMenu, onDismissRequest = { showSortMenu = false }) {
                     DropdownMenuItem(
@@ -966,6 +971,9 @@ fun StorageScreen(deps: AppDeps) {
             Card(
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
                 modifier = Modifier.fillMaxWidth(),
+            
+                elevation = CardDefaults.cardElevation(defaultElevation = appCardElevation()),
+                border = appCardBorder(),
             ) {
                 Column(Modifier.padding(16.dp)) {
                     Text("All-files access is needed to browse storage and handle ROM zips.")
@@ -990,6 +998,9 @@ fun StorageScreen(deps: AppDeps) {
             Card(
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
                 modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+            
+                elevation = CardDefaults.cardElevation(defaultElevation = appCardElevation()),
+                border = appCardBorder(),
             ) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                     Text(
@@ -1023,7 +1034,7 @@ fun StorageScreen(deps: AppDeps) {
                     }) { Text("Paste here") }
                     Icon(
                         Icons.Filled.Close, contentDescription = "Cancel paste",
-                        modifier = Modifier.clickable { clipboard = null },
+                        modifier = Modifier.appClickable { clipboard = null },
                     )
                 }
             }
@@ -1033,6 +1044,9 @@ fun StorageScreen(deps: AppDeps) {
             Card(
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
                 modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+            
+                elevation = CardDefaults.cardElevation(defaultElevation = appCardElevation()),
+                border = appCardBorder(),
             ) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                     Text("${multi.size} selected", Modifier.weight(1f), fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
@@ -1053,7 +1067,7 @@ fun StorageScreen(deps: AppDeps) {
                     TextButton(onClick = { confirmDelete = multi.toList() }) {
                         Text("Delete", color = MaterialTheme.colorScheme.error, maxLines = 1, softWrap = false)
                     }
-                    Icon(Icons.Filled.Close, contentDescription = "Clear selection", modifier = Modifier.clickable { multi = emptySet() })
+                    Icon(Icons.Filled.Close, contentDescription = "Clear selection", modifier = Modifier.appClickable { multi = emptySet() })
                 }
             }
         }
@@ -1098,7 +1112,7 @@ fun StorageScreen(deps: AppDeps) {
                 supportingContent = {
                     Text("Previous folder · $storageParent", style = MaterialTheme.typography.bodySmall, maxLines = 1)
                 },
-                modifier = Modifier.clickable { navigateTo(File(storageParent)) },
+                modifier = Modifier.appClickable { navigateTo(File(storageParent)) },
             )
         }
         if (loadingEntries) {
@@ -1439,7 +1453,7 @@ private fun ArchiveScreen(deps: AppDeps, archive: File, onBack: () -> Unit) {
                                 Icon(Icons.Filled.MoreVert, contentDescription = "Actions")
                             }
                         },
-                        modifier = Modifier.clickable {
+                        modifier = Modifier.appClickable {
                             if (entry.isDir) {
                                 goPrefix(entry.name.trimEnd('/') + "/")
                             } else {
@@ -1566,6 +1580,11 @@ private fun ArchiveScreen(deps: AppDeps, archive: File, onBack: () -> Unit) {
 
 @Composable
 fun ConsoleScreen(deps: AppDeps) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val historyStore = remember {
+        com.shivrajtode.superflasher.core.ConsoleHistoryStore(context)
+    }
+    var history by remember { mutableStateOf(historyStore.load()) }
     var command by remember { mutableStateOf("") }
     var section by remember { mutableStateOf("All") }
     var dangerConfirm by remember { mutableStateOf<String?>(null) }
@@ -1574,6 +1593,7 @@ fun ConsoleScreen(deps: AppDeps) {
     val fileNeed = com.shivrajtode.superflasher.core.ConsoleFileArg.detect(command)
 
     fun run(cmd: String, presetDanger: Boolean = false) {
+        history = historyStore.record(cmd)
         if (presetDanger || ConsolePresets.isDangerCommand(cmd)) {
             dangerConfirm = cmd
         } else {
@@ -1589,13 +1609,32 @@ fun ConsoleScreen(deps: AppDeps) {
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Spacer(Modifier.height(12.dp))
+        // vc57: big command input grows downward (multiline) instead
+        // of hiding half the command in a single-line field; one-tap
+        // clear (✕) inside the field.
         OutlinedTextField(
             command, { command = it },
             label = { Text("Command") },
             placeholder = { Text("adb shell getprop") },
-            singleLine = true,
+            singleLine = false,
+            minLines = 1,
+            maxLines = 6,
+            trailingIcon = if (command.isNotEmpty()) {
+                {
+                    IconButton(onClick = { command = "" }) {
+                        Icon(Icons.Filled.Close, contentDescription = "Clear command")
+                    }
+                }
+            } else null,
             modifier = Modifier.fillMaxWidth(),
         )
+        if (command.isNotEmpty()) {
+            Spacer(Modifier.height(8.dp))
+            OutlinedButton(
+                onClick = { command = "" },
+                modifier = Modifier.fillMaxWidth(),
+            ) { Text("Clear command") }
+        }
         if (fileNeed != null) {
             Spacer(Modifier.height(8.dp))
             OutlinedButton(
@@ -1609,6 +1648,56 @@ fun ConsoleScreen(deps: AppDeps) {
             onClick = { run(command.trim()) },
             modifier = Modifier.fillMaxWidth(),
         ) { Text("Run") }
+        if (history.isNotEmpty()) {
+            Spacer(Modifier.height(16.dp))
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+            ) {
+                Text(
+                    "Recent commands",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                TextButton(onClick = {
+                    historyStore.clear()
+                    history = emptyList()
+                }) { Text("Clear history") }
+            }
+            Text(
+                "Tap one to use it again.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            history.forEach { past ->
+                ListItem(
+                    headlineContent = {
+                        Text(
+                            past,
+                            fontFamily = FontFamily.Monospace,
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                    },
+                    leadingContent = {
+                        Icon(
+                            painterResource(R.drawable.ic_terminal),
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(24.dp),
+                        )
+                    },
+                    trailingContent = {
+                        IconButton(onClick = {
+                            history = historyStore.remove(past)
+                        }) {
+                            Icon(Icons.Filled.Close, contentDescription = "Remove from history")
+                        }
+                    },
+                    modifier = Modifier.appClickable { command = past },
+                )
+            }
+        }
         Spacer(Modifier.height(16.dp))
         Row(horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {
             listOf("All", "ADB", "Fastboot").forEach { s ->
@@ -1666,7 +1755,7 @@ fun ConsoleScreen(deps: AppDeps) {
                 // Tap = run directly, except file-needing presets fill
                 // the input so the \uD83D\uDCCE picker appears; danger
                 // commands confirm once in run().
-                modifier = Modifier.clickable {
+                modifier = Modifier.appClickable {
                     if (com.shivrajtode.superflasher.core.ConsoleFileArg
                             .detect(preset.command) != null) {
                         command = preset.command + " "
@@ -1793,13 +1882,13 @@ fun SettingsScreen(
             headlineContent = { Text("Setup & permissions") },
             supportingContent = { Text("Files access, notifications, background") },
             leadingContent = { Icon(Icons.Filled.Check, null) },
-            modifier = Modifier.clickable(onClick = onOpenSetup),
+            modifier = Modifier.appClickable(onClick = onOpenSetup),
         )
         ListItem(
             headlineContent = { Text("Check for updates") },
             supportingContent = { Text("Beta testing phase · inbuilt update from GitHub Releases") },
             leadingContent = { Icon(Icons.Filled.Refresh, null) },
-            modifier = Modifier.clickable(onClick = { UpdateUiState.requestManualCheck() }),
+            modifier = Modifier.appClickable(onClick = { UpdateUiState.requestManualCheck() }),
         )
         ListItem(
             headlineContent = { Text("About") },
@@ -1807,7 +1896,7 @@ fun SettingsScreen(
             leadingContent = {
                 Icon(painterResource(R.drawable.ic_phone), null, modifier = Modifier.size(24.dp))
             },
-            modifier = Modifier.clickable(onClick = onOpenAbout),
+            modifier = Modifier.appClickable(onClick = onOpenAbout),
         )
         Spacer(Modifier.height(16.dp))
         OutlinedButton(onClick = { showQuit = true }, modifier = Modifier.fillMaxWidth()) {
@@ -1854,10 +1943,10 @@ fun SettingsScreen(
                     Text("No saved logs yet.")
                 } else {
                     FastScrollLazy { fsState -> LazyColumn(state = fsState) {
-                        items(logs) { file ->
+                        items(logs, key = { it.absolutePath }) { file ->
                             ListItem(
                                 headlineContent = { Text(file.name, style = MaterialTheme.typography.bodySmall) },
-                                modifier = Modifier.clickable {
+                                modifier = Modifier.appClickable {
                                     logView = file.name to try { file.readText() } catch (e: Exception) { "Could not read log" }
                                     showLogs = false
                                 },

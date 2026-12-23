@@ -2,6 +2,11 @@ package com.shivrajtode.superflasher.ui
 
 import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -14,6 +19,7 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialExpressiveTheme
 import androidx.compose.material3.MaterialTheme
@@ -36,11 +42,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.shivrajtode.superflasher.core.AppSettings
 import com.shivrajtode.superflasher.core.ColorStyle
@@ -61,6 +69,106 @@ import top.yukonga.miuix.kmp.theme.lightColorScheme as miuixLightColors
 /** Active UI style, so shared controls render in the chosen design language. */
 val LocalUiStyle = compositionLocalOf { UiStyle.MATERIAL }
 
+
+/**
+ * vc51 recognizability: white theme cards get a real shadow, dark/AMOLED
+ * cards get a clear outline (shadow is invisible on black). Cheap: static
+ * elevation + 1dp border, no blur/render-effect cost on low-end phones.
+ */
+@Composable
+fun appCardElevation(): Dp =
+    if (MaterialTheme.colorScheme.background.luminance() > 0.5f) 3.dp else 1.dp
+
+@Composable
+fun appCardBorder(): BorderStroke {
+    val scheme = MaterialTheme.colorScheme
+    val dark = scheme.background.luminance() <= 0.5f
+    return BorderStroke(
+        if (dark) 1.dp else 0.75.dp,
+        scheme.outlineVariant.copy(alpha = if (dark) 0.9f else 0.65f),
+    )
+}
+
+private fun blend(a: Color, b: Color, f: Float): Color = Color(
+    a.red + (b.red - a.red) * f,
+    a.green + (b.green - a.green) * f,
+    a.blue + (b.blue - a.blue) * f,
+)
+
+/**
+ * vc51: whatever palette source is active (seed / wallpaper Monet / Miuix),
+ * force clear surface steps + readable secondary text + visible outlines so
+ * every card/section is recognizable at a glance in white, dark and AMOLED.
+ */
+fun recognizableScheme(scheme: ColorScheme, dark: Boolean, amoled: Boolean): ColorScheme {
+    return if (!dark) {
+        // vc55: user ordered the vc53/vc54 peach/cream tint reverted —
+        // his recognizability complaint was about BLACK + AMOLED, not
+        // white. Back to the original clean white theme (vc51): slightly
+        // grey page, white cards with shadow + outline, neutral steps.
+        // No warm tint anywhere in light theme.
+        scheme.copy(
+            background = Color(0xFFF2F2F6),
+            surface = Color.White,
+            surfaceContainerLowest = Color.White,
+            surfaceContainerLow = Color.White,
+            surfaceContainer = Color(0xFFF7F7FA),
+            surfaceContainerHigh = Color(0xFFF0F0F4),
+            surfaceContainerHighest = Color(0xFFE8E8EE),
+            surfaceVariant = Color(0xFFE8E8EE),
+            outline = blend(scheme.outline, scheme.onSurface, 0.25f),
+            outlineVariant = blend(Color(0xFFD8D8E0), scheme.onSurface, 0.30f),
+            onSurfaceVariant = blend(scheme.onSurfaceVariant, scheme.onSurface, 0.35f),
+        )
+    } else if (amoled) {
+        // vc55: proper dark tonal cards on pure black — user said the
+        // light grey-white blocks looked bad in black/AMOLED. Cards stay
+        // DARK, recognizability comes from the clear outline + step.
+        scheme.copy(
+            background = Color.Black,
+            surface = Color.Black,
+            surfaceContainerLowest = Color.Black,
+            surfaceContainerLow = Color(0xFF101010),
+            surfaceContainer = Color(0xFF161616),
+            surfaceContainerHigh = Color(0xFF1E1E1E),
+            surfaceContainerHighest = Color(0xFF262626),
+            surfaceVariant = Color(0xFF222222),
+            outline = Color(0xFF5A5A5A),
+            outlineVariant = Color(0xFF3D3D3D),
+            onSurface = Color(0xFFF2F2F2),
+            onSurfaceVariant = Color(0xFFC8C8C8),
+        )
+    } else {
+        // vc55: black/dark theme proper dark tonal surfaces, NOT light
+        // grey-white blocks. Fixed dark steps whatever the palette
+        // source (seed/Monet/Miuix); clear outline does the separating.
+        scheme.copy(
+            background = Color(0xFF0C0C10),
+            surface = Color(0xFF121218),
+            surfaceContainerLowest = Color(0xFF0A0A0E),
+            surfaceContainerLow = Color(0xFF17171F),
+            surfaceContainer = Color(0xFF1D1D26),
+            surfaceContainerHigh = Color(0xFF24242F),
+            surfaceContainerHighest = Color(0xFF2C2C38),
+            surfaceVariant = Color(0xFF262632),
+            outline = Color(0xFF626272),
+            outlineVariant = Color(0xFF40404E),
+            onSurface = Color(0xFFF2F2F6),
+            onSurfaceVariant = Color(0xFFC9C9D4),
+        )
+    }
+}
+
+
+/**
+ * vc52: every tappable row clips its touch feedback to a rounded shape.
+ * A bare clickable() draws a transparent RECTANGLE ripple over the row
+ * (user's Tools-bar bug); clipping first keeps the ripple inside the
+ * card/row corners everywhere in the app.
+ */
+fun Modifier.appClickable(enabled: Boolean = true, onClick: () -> Unit): Modifier =
+    this.clip(RoundedCornerShape(14.dp)).clickable(enabled = enabled, onClick = onClick)
+
 @Composable
 fun AppCard(
     modifier: Modifier = Modifier,
@@ -74,9 +182,13 @@ fun AppCard(
             MiuixCard(modifier = modifier, onClick = onClick, content = content)
         }
     } else if (onClick == null) {
-        Card(modifier = modifier, shape = MaterialTheme.shapes.large, content = content)
+        Card(modifier = modifier, shape = MaterialTheme.shapes.large,
+            elevation = CardDefaults.cardElevation(defaultElevation = appCardElevation()),
+            border = appCardBorder(), content = content)
     } else {
-        Card(onClick = onClick, modifier = modifier, shape = MaterialTheme.shapes.large, content = content)
+        Card(onClick = onClick, modifier = modifier, shape = MaterialTheme.shapes.large,
+            elevation = CardDefaults.cardElevation(defaultElevation = appCardElevation()),
+            border = appCardBorder(), content = content)
     }
 }
 
@@ -93,7 +205,8 @@ fun AppButton(
             colors = MiuixButtonDefaults.buttonColorsPrimary(),
         ) { MiuixText(text, fontWeight = FontWeight.SemiBold) }
     } else {
-        Button(onClick = onClick, modifier = modifier, enabled = enabled) { Text(text) }
+        Button(onClick = onClick, modifier = modifier, enabled = enabled,
+            shape = RoundedCornerShape(14.dp)) { Text(text, fontWeight = FontWeight.SemiBold) }
     }
 }
 
@@ -113,6 +226,7 @@ internal fun <T> AppChoiceGroup(
                     val checked = selected == option
                     Row(
                         Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                            .clip(RoundedCornerShape(14.dp))
                             .selectable(checked, role = Role.RadioButton, onClick = { onSelect(option) })
                             .padding(vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -200,29 +314,29 @@ fun seedColorScheme(seed: Int, dark: Boolean, style: ColorStyle = ColorStyle.TON
         darkColorScheme(
             primary = h(0f, 0.65f, 0.78f),
             onPrimary = h(0f, 0.8f, 0.18f),
-            primaryContainer = h(0f, 0.55f, 0.32f),
+            primaryContainer = h(0f, 0.60f, 0.38f),
             onPrimaryContainer = h(0f, 0.7f, 0.9f),
             secondary = h(40f, 0.35f, 0.75f),
             onSecondary = h(40f, 0.5f, 0.18f),
-            secondaryContainer = h(40f, 0.3f, 0.3f),
+            secondaryContainer = h(40f, 0.35f, 0.36f),
             onSecondaryContainer = h(40f, 0.4f, 0.9f),
             tertiary = h(120f, 0.45f, 0.75f),
             onTertiary = h(120f, 0.6f, 0.18f),
             tertiaryContainer = h(120f, 0.4f, 0.3f),
             onTertiaryContainer = h(120f, 0.5f, 0.9f),
-            background = if (amoled) Color.Black else h(0f, 0.12f, 0.07f),
-            onBackground = h(0f, 0.1f, 0.9f),
+            background = if (amoled) Color.Black else h(0f, 0.12f, 0.05f),
+            onBackground = h(0f, 0.1f, 0.95f),
             surface = if (amoled) Color.Black else h(0f, 0.12f, 0.07f),
-            onSurface = h(0f, 0.1f, 0.9f),
-            surfaceVariant = h(0f, 0.14f, 0.2f),
-            onSurfaceVariant = h(0f, 0.12f, 0.78f),
+            onSurface = h(0f, 0.1f, 0.95f),
+            surfaceVariant = h(0f, 0.14f, 0.24f),
+            onSurfaceVariant = h(0f, 0.12f, 0.85f),
             surfaceContainerLowest = h(0f, 0.12f, 0.04f),
-            surfaceContainerLow = h(0f, 0.12f, 0.1f),
-            surfaceContainer = h(0f, 0.12f, 0.12f),
-            surfaceContainerHigh = h(0f, 0.12f, 0.16f),
-            surfaceContainerHighest = h(0f, 0.12f, 0.2f),
-            outline = h(0f, 0.12f, 0.55f),
-            outlineVariant = h(0f, 0.12f, 0.28f),
+            surfaceContainerLow = h(0f, 0.12f, 0.12f),
+            surfaceContainer = h(0f, 0.12f, 0.15f),
+            surfaceContainerHigh = h(0f, 0.12f, 0.19f),
+            surfaceContainerHighest = h(0f, 0.12f, 0.24f),
+            outline = h(0f, 0.12f, 0.65f),
+            outlineVariant = h(0f, 0.12f, 0.40f),
         )
     } else {
         lightColorScheme(
@@ -238,19 +352,19 @@ fun seedColorScheme(seed: Int, dark: Boolean, style: ColorStyle = ColorStyle.TON
             onTertiary = Color.White,
             tertiaryContainer = h(120f, 0.65f, 0.87f),
             onTertiaryContainer = h(120f, 0.6f, 0.16f),
-            background = h(0f, 0.35f, 0.97f),
+            background = h(0f, 0.30f, 0.925f),
             onBackground = h(0f, 0.2f, 0.1f),
-            surface = h(0f, 0.35f, 0.97f),
+            surface = h(0f, 0.30f, 0.95f),
             onSurface = h(0f, 0.2f, 0.1f),
-            surfaceVariant = h(0f, 0.3f, 0.9f),
-            onSurfaceVariant = h(0f, 0.18f, 0.32f),
+            surfaceVariant = h(0f, 0.3f, 0.88f),
+            onSurfaceVariant = h(0f, 0.18f, 0.27f),
             surfaceContainerLowest = Color.White,
-            surfaceContainerLow = h(0f, 0.4f, 0.95f),
-            surfaceContainer = h(0f, 0.35f, 0.93f),
-            surfaceContainerHigh = h(0f, 0.32f, 0.91f),
-            surfaceContainerHighest = h(0f, 0.3f, 0.89f),
-            outline = h(0f, 0.15f, 0.5f),
-            outlineVariant = h(0f, 0.25f, 0.8f),
+            surfaceContainerLow = Color.White,
+            surfaceContainer = h(0f, 0.35f, 0.975f),
+            surfaceContainerHigh = h(0f, 0.32f, 0.955f),
+            surfaceContainerHighest = h(0f, 0.3f, 0.925f),
+            outline = h(0f, 0.15f, 0.42f),
+            outlineVariant = h(0f, 0.20f, 0.68f),
         )
     }
 }
@@ -305,43 +419,58 @@ fun SuperFlasherTheme(settings: AppSettings, content: @Composable () -> Unit) {
             outlineVariant = miuixColors.dividerLine,
         )
     } else scheme
-    val r = settings.cornerRadius.coerceIn(0.4f, 1.8f)
-    val shapes = if (settings.uiStyle == UiStyle.MIUIX) {
-        Shapes(
-            extraSmall = RoundedCornerShape((10 * r).dp),
-            small = RoundedCornerShape((14 * r).dp),
-            medium = RoundedCornerShape((20 * r).dp),
-            large = RoundedCornerShape((26 * r).dp),
-            extraLarge = RoundedCornerShape((32 * r).dp),
-        )
-    } else {
-        Shapes(
-            extraSmall = RoundedCornerShape((4 * r).dp),
-            small = RoundedCornerShape((8 * r).dp),
-            medium = RoundedCornerShape((12 * r).dp),
-            large = RoundedCornerShape((16 * r).dp),
-            extraLarge = RoundedCornerShape((28 * r).dp),
-        )
+    val finalScheme = remember(effectiveScheme, dark, amoled) {
+        recognizableScheme(effectiveScheme, dark, amoled)
     }
+    val r = settings.cornerRadius.coerceIn(0.4f, 1.8f)
+    // vc53 AppBackup/M3-Expressive shapes: generous radii (28dp cards and
+    // search fields, 20dp rows) instead of tight generic corners.
+    val shapes = Shapes(
+        extraSmall = RoundedCornerShape((8 * r).dp),
+        small = RoundedCornerShape((14 * r).dp),
+        medium = RoundedCornerShape((20 * r).dp),
+        large = RoundedCornerShape((28 * r).dp),
+        extraLarge = RoundedCornerShape((32 * r).dp),
+    )
     val themed: @Composable () -> Unit = {
     MaterialExpressiveTheme(
-        colorScheme = effectiveScheme,
+        colorScheme = finalScheme,
         motionScheme = MotionScheme.expressive(),
         shapes = shapes,
-        typography = if (settings.uiStyle == UiStyle.MIUIX) {
-            Typography(
-                headlineMedium = Typography().headlineMedium.copy(fontWeight = FontWeight.Bold),
-                titleLarge = Typography().titleLarge.copy(fontWeight = FontWeight.Bold),
-                titleMedium = Typography().titleMedium.copy(fontWeight = FontWeight.SemiBold),
-            )
-        } else Typography(),
+        // vc52 human/professional type scale: tight headings, calm body,
+        // clear hierarchy instead of generic default-everything.
+        typography = Typography(
+            headlineMedium = TextStyle(fontSize = 27.sp, lineHeight = 32.sp,
+                fontWeight = FontWeight.Bold, letterSpacing = (-0.4).sp),
+            headlineSmall = TextStyle(fontSize = 22.sp, lineHeight = 27.sp,
+                fontWeight = FontWeight.Bold, letterSpacing = (-0.3).sp),
+            titleLarge = TextStyle(fontSize = 20.sp, lineHeight = 25.sp,
+                fontWeight = FontWeight.Bold, letterSpacing = (-0.2).sp),
+            titleMedium = TextStyle(fontSize = 16.sp, lineHeight = 21.sp,
+                fontWeight = FontWeight.SemiBold, letterSpacing = (-0.1).sp),
+            titleSmall = TextStyle(fontSize = 14.sp, lineHeight = 19.sp,
+                fontWeight = FontWeight.SemiBold),
+            bodyLarge = TextStyle(fontSize = 15.5.sp, lineHeight = 22.sp),
+            bodyMedium = TextStyle(fontSize = 14.sp, lineHeight = 20.sp),
+            bodySmall = TextStyle(fontSize = 12.5.sp, lineHeight = 17.sp),
+            labelLarge = TextStyle(fontSize = 14.sp, lineHeight = 18.sp,
+                fontWeight = FontWeight.SemiBold),
+            labelMedium = TextStyle(fontSize = 12.sp, lineHeight = 16.sp,
+                fontWeight = FontWeight.SemiBold, letterSpacing = 0.3.sp),
+        ),
         content = content,
     )
     }
     CompositionLocalProvider(LocalUiStyle provides settings.uiStyle) {
         if (miuixColors != null) {
             // Real miuix theme hosts miuix Switch/Slider/Card colours.
-            MiuixTheme(colors = miuixColors) { themed() }
+            MiuixTheme(colors = miuixColors.copy(
+                background = finalScheme.background,
+                surface = finalScheme.surface,
+                surfaceContainer = finalScheme.surfaceContainerLow,
+                surfaceContainerHigh = finalScheme.surfaceContainerHigh,
+                surfaceContainerHighest = finalScheme.surfaceContainerHighest,
+            )) { themed() }
         } else {
             themed()
         }

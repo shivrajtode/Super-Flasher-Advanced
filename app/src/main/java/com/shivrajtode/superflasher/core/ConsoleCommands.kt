@@ -50,6 +50,58 @@ object ConsoleCommands {
         return Rewritten(listOf("pull") + options + remote + dest + extra, dest)
     }
 
+    /**
+     * vc56: `fastboot -w` / `fastboot format[:fs] <partition>` plan.
+     *
+     * The bundled fastboot binary generates the empty ext4/f2fs image
+     * by exec-ing a sibling `mke2fs`/`make_f2fs` helper. Android only
+     * extracts jniLibs entries named lib*.so, so no such sibling can
+     * exist in nativeLibraryDir: on-device it erased userdata OKAY
+     * then died "mke2fs failed … Cannot generate image for userdata".
+     * The bootloader/fastbootd itself formats userdata on erase
+     * (same as recovery Format data), so the app intercepts -w/format
+     * and erases directly in every mode — no helper needed.
+     * metadata/cache are best-effort (absent on some devices);
+     * userdata (or the named partition) must succeed.
+     */
+    data class FastbootWipePlan(
+        val partitions: List<String>,
+        val required: Set<String>,
+        val serialArgs: List<String>,
+        val remainingArgs: List<String>,
+    )
+
+    private val partitionName = Regex("[A-Za-z0-9_][A-Za-z0-9_-]*")
+
+    /** fastboot args (without leading "fastboot"); null = not -w/format. */
+    fun fastbootWipePlan(args: List<String>): FastbootWipePlan? {
+        val serial = mutableListOf<String>()
+        val rest = mutableListOf<String>()
+        var i = 0
+        while (i < args.size) {
+            if (args[i] == "-s" && i + 1 < args.size) {
+                serial += listOf("-s", args[i + 1]); i += 2
+            } else { rest += args[i]; i++ }
+        }
+        if ("-w" in rest) {
+            return FastbootWipePlan(
+                partitions = listOf("userdata", "metadata", "cache"),
+                required = setOf("userdata"),
+                serialArgs = serial,
+                remainingArgs = rest - "-w",
+            )
+        }
+        val head = rest.firstOrNull() ?: return null
+        if (head == "format" || head.startsWith("format:")) {
+            val part = rest.getOrNull(1) ?: return null
+            if (!partitionName.matches(part)) return null
+            val parts = if (part == "userdata")
+                listOf("userdata", "metadata", "cache") else listOf(part)
+            return FastbootWipePlan(parts, setOf(part), serial, emptyList())
+        }
+        return null
+    }
+
     /** fastboot args (without leading "fastboot"). */
     fun rewriteFastbootFetch(args: List<String>, flasherDir: String): Rewritten {
         if (args.firstOrNull() != "fetch") return Rewritten(args, null)

@@ -45,6 +45,53 @@ class ConsoleUxTest {
     }
 
     @Test
+    fun fastbootWipeInterceptPlan() {
+        // vc56: bundled fastboot cannot exec sibling mke2fs in an APK,
+        // so -w/format must be intercepted and erased directly.
+        var plan = ConsoleCommands.fastbootWipePlan(listOf("-w"))!!
+        assertEquals(listOf("userdata", "metadata", "cache"), plan.partitions)
+        assertEquals(setOf("userdata"), plan.required)
+        assertTrue(plan.remainingArgs.isEmpty())
+
+        plan = ConsoleCommands.fastbootWipePlan(listOf("-s", "abc123", "-w", "reboot"))!!
+        assertEquals(listOf("-s", "abc123"), plan.serialArgs)
+        assertEquals(listOf("reboot"), plan.remainingArgs)
+
+        plan = ConsoleCommands.fastbootWipePlan(listOf("format", "userdata"))!!
+        assertEquals(listOf("userdata", "metadata", "cache"), plan.partitions)
+        plan = ConsoleCommands.fastbootWipePlan(listOf("format:f2fs", "userdata"))!!
+        assertEquals(setOf("userdata"), plan.required)
+        plan = ConsoleCommands.fastbootWipePlan(listOf("format:ext4", "cache"))!!
+        assertEquals(listOf("cache"), plan.partitions)
+
+        // Not wipe/format: untouched. Invalid format: no plan.
+        assertNull(ConsoleCommands.fastbootWipePlan(listOf("erase", "userdata")))
+        assertNull(ConsoleCommands.fastbootWipePlan(listOf("getvar", "all")))
+        assertNull(ConsoleCommands.fastbootWipePlan(listOf("flash", "boot", "boot.img")))
+        assertNull(ConsoleCommands.fastbootWipePlan(listOf("format")))
+        assertNull(ConsoleCommands.fastbootWipePlan(listOf("format", "../userdata")))
+
+        // Easy preset present, danger-flagged.
+        val preset = ConsolePresets.FASTBOOT.first { it.command == "fastboot -w" }
+        assertTrue(preset.danger)
+        assertTrue(preset.description.contains("Format data"))
+    }
+
+    @Test
+    fun noAutoRebootToSideloadAnywhere() {
+        // vc56: sideload never reboots the target automatically, any mode.
+        assertTrue(ConsolePresets.ADB.none { it.command.contains("reboot sideload") })
+        val ops = listOf(
+            File("app/src/main/java/com/shivrajtode/superflasher/engine/Operations.kt"),
+            File("src/main/java/com/shivrajtode/superflasher/engine/Operations.kt"),
+        ).first { it.exists() }.readText()
+        assertFalse(ops.contains("listOf(\"reboot\", \"sideload\")"))
+        assertFalse(ops.contains(".reboot(\"sideload\")"))
+        assertTrue(ops.contains("MANUAL_SIDELOAD_INSTRUCTION"))
+        assertTrue(ops.contains("Apply update > Apply from ADB"))
+    }
+
+    @Test
     fun pullDefaultsToFlasherFolder() {
         val dir = "/storage/emulated/0/Download/SuperFlasher"
         var rw = ConsoleCommands.rewriteAdbPull(

@@ -59,10 +59,10 @@ class SdAndSizesTest {
 
     @Test
     fun fastScrollMath() {
-        assertEquals(0f, FastScrollMath.thumbFraction(0, 100))
-        assertEquals(1f, FastScrollMath.thumbFraction(99, 100))
-        assertEquals(50, FastScrollMath.indexForFraction(0.5f, 101))
-        assertEquals(0, FastScrollMath.indexForFraction(0f, 0))
-        assertTrue(FastScrollMath.thumbHeightFraction(10, 100) >= 0.08f)
+        assertEquals(0f, FastScrollMath.fractionFromPixels(0f, 100f))
+        assertEquals(1f, FastScrollMath.fractionFromPixels(100f, 100f))
+        assertEquals(50, FastScrollMath.indexForFraction(0.5f, 101, 1))
+        assertEquals(0, FastScrollMath.indexForFraction(0f, 0, 1))
+        assertTrue(FastScrollMath.thumbHeightFraction(100f, 1000f) >= 0.08f)
     }
 }

@@ -7,7 +7,7 @@ import java.security.SecureRandom
  *
  * Research summary (AOSP / Android Studio flow):
  * - The connect port speaks TLS: a plain ADB CNXN gets an STLS packet
- *   (0x534c5453) back, which is exactly the vc41 failure Shiva hit.
+ *   (0x534c5453) back, which is exactly the vc41 failure user hit.
  * - Pairing is SPAKE2 over TLS, done by the official adb binary
  *   (`adb pair host:pairingPort code`); it exchanges the host RSA key
  *   and a TLS client certificate, persisted under $HOME/.android in
@@ -77,14 +77,15 @@ object WirelessPairing {
 
     fun pairingEndpoint(services: List<MdnsService>, serviceName: String): MdnsService? =
         services.firstOrNull {
-            it.type == PAIRING_SERVICE_TYPE && it.name == serviceName
+            it.type == PAIRING_SERVICE_TYPE &&
+                (it.name == serviceName || it.name.startsWith("$serviceName "))
         }
 
     /** Connect endpoint for the same target IP after pairing. */
     fun connectEndpoint(services: List<MdnsService>, host: String): MdnsService? =
         services.firstOrNull {
             it.type == CONNECT_SERVICE_TYPE && it.host == host
-        } ?: services.firstOrNull { it.type == CONNECT_SERVICE_TYPE }
+        }
 
     /** `adb pair` success line: "Successfully paired to 192.168.1.5:40349 [guid=...]" */
     fun pairSucceeded(output: String): Boolean =
@@ -189,6 +190,66 @@ object WirelessPairing {
         var i=0; while(i<nal.size&&nal[i]==0.toByte())i++
         if(i<nal.size&&nal[i]==1.toByte())i++
         return if(i<nal.size) nal[i].toInt() and 0x1F else -1
+    }
+    /** Displayed rect (w,h,left,top) preserving target aspect inside a box. */
+    fun letterboxRect(boxW: Float, boxH: Float, screenW: Int, screenH: Int):
+            FloatArray? {
+        if (boxW <= 0 || boxH <= 0 || screenW <= 0 || screenH <= 0) return null
+        val scale = minOf(boxW / screenW, boxH / screenH)
+        val w = screenW * scale; val h = screenH * scale
+        return floatArrayOf(w, h, (boxW - w) / 2f, (boxH - h) / 2f)
+    }
+    /**
+     * Lock state from `dumpsys window policy` / `dumpsys trust`.
+     * Secure lockscreen (pattern/PIN/password) windows are FLAG_SECURE:
+     * Android blacks them out of screencap/screenrecord/scrcpy alike —
+     * no adb trick can capture the pattern screen. Best possible is
+     * detect, wake, swipe to the pattern, tell the user honestly, and
+     * resume by itself after unlock.
+     */
+    fun parseLocked(output: String): Boolean? {
+        // vc49 false-positive fix: vc48 matched generic "showing=true"
+        // anywhere near the word "keyguard" — every dumpsys contains
+        // both (e.g. KeyguardServiceDelegate lines, mImeShowing=true),
+        // so the red locked banner showed on an unlocked phone.
+        // Only exact, named keyguard fields count, in priority order;
+        // an explicit window-policy "not showing" beats a stale
+        // trust deviceLocked line.
+        val o = output.lowercase()
+        fun field(name: String): Boolean? =
+            Regex("(?:^|[\\s,])" + name + "=(true|false)")
+                .find(o)?.groupValues?.get(1)?.toBoolean()
+        field("mshowinglockscreen")?.let { return it }
+        field("isstatusbarkeyguard")?.let { return it }
+        // KeyguardServiceDelegate segment: "KeyguardServiceDelegate,
+        // showing=false, inputRestricted=false, occluded=false..."
+        val delegate = o.substringAfter("keyguardservicedelegate", "")
+        if (delegate.isNotEmpty()) {
+            Regex("showing=(true|false)").find(delegate.take(200))
+                ?.groupValues?.get(1)?.toBoolean()?.let { return it }
+        }
+        // dumpsys trust: only a line that IS the deviceLocked field.
+        for (line in o.lineSequence()) {
+            val t = line.trim()
+            if (t.startsWith("devicelocked="))
+                return t.substringAfter('=').trim().startsWith("true")
+        }
+        return null
+    }
+    /** Audio stream constants: raw PCM from the pushed server. */
+    const val AUDIO_RATE = 48000
+    const val AUDIO_CHANNELS = 2
+    const val AUDIO_BYTES_PER_SECOND = AUDIO_RATE * AUDIO_CHANNELS * 2
+    /** True if sampled pixels are (nearly) all black = secure/black frame. */
+    fun isBlackFrame(pixels: IntArray): Boolean {
+        if (pixels.isEmpty()) return false
+        var black = 0
+        for (px in pixels) {
+            val r = (px shr 16) and 0xFF; val g = (px shr 8) and 0xFF
+            val b = px and 0xFF
+            if (r < 16 && g < 16 && b < 16) black++
+        }
+        return black.toFloat() / pixels.size > 0.98f
     }
     fun mapPoint(
         tapX: Float, tapY: Float, viewW: Float, viewH: Float,

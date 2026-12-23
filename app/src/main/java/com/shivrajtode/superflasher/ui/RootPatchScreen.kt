@@ -232,6 +232,9 @@ fun RootPatchScreen(deps: AppDeps, onBack: () -> Unit) {
                 colors = CardDefaults.cardColors(
                     containerColor = MaterialTheme.colorScheme.primaryContainer,
                 ),
+            
+                elevation = CardDefaults.cardElevation(defaultElevation = appCardElevation()),
+                border = appCardBorder(),
             ) {
                 Column(Modifier.padding(14.dp)) {
                     Text("Patched and verified", fontWeight = FontWeight.SemiBold)
@@ -315,6 +318,9 @@ fun RootPatchScreen(deps: AppDeps, onBack: () -> Unit) {
                 colors = CardDefaults.cardColors(
                     containerColor = MaterialTheme.colorScheme.surfaceVariant,
                 ),
+            
+                elevation = CardDefaults.cardElevation(defaultElevation = appCardElevation()),
+                border = appCardBorder(),
             ) {
                 Column(Modifier.padding(12.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {

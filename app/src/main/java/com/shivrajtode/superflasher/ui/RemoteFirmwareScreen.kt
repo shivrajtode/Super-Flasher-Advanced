@@ -2,7 +2,6 @@ package com.shivrajtode.superflasher.ui
 
 import android.content.Intent
 import android.os.Environment
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -218,6 +217,9 @@ fun RemoteFirmwareScreen(deps: AppDeps, onBack: () -> Unit) {
                 colors = CardDefaults.cardColors(
                     containerColor = MaterialTheme.colorScheme.primaryContainer,
                 ),
+            
+                elevation = CardDefaults.cardElevation(defaultElevation = appCardElevation()),
+                border = appCardBorder(),
             ) {
                 Column(Modifier.padding(14.dp)) {
                     Text("Saved in Download/SuperFlasher/", fontWeight = FontWeight.SemiBold)
@@ -314,7 +316,7 @@ fun RemoteFirmwareScreen(deps: AppDeps, onBack: () -> Unit) {
                                         },
                                     )
                                 },
-                                modifier = Modifier.clickable(enabled = part.supported) {
+                                modifier = Modifier.appClickable(enabled = part.supported) {
                                     selected =
                                         if (part.name in selected) selected - part.name
                                         else selected + part.name
@@ -363,7 +365,7 @@ fun RemoteFirmwareScreen(deps: AppDeps, onBack: () -> Unit) {
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                 },
-                                modifier = Modifier.clickable {
+                                modifier = Modifier.appClickable {
                                     selected =
                                         if (entry.name in selected) selected - entry.name
                                         else selected + entry.name

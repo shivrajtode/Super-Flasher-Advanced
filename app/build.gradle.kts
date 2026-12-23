@@ -16,8 +16,8 @@ android {
         applicationId = "com.shivrajtode.superflasher"
         minSdk = 26
         targetSdk = 34
-        versionCode = 47
-        versionName = "1.0.3-beta"
+        versionCode = 57
+        versionName = "1.0.4-beta"
     }
 
     signingConfigs {
@@ -47,7 +47,8 @@ android {
         }
         release {
             if (hasReleaseKey) signingConfig = signingConfigs.getByName("release")
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -76,6 +77,9 @@ android {
 
 dependencies {
     implementation("androidx.core:core-ktx:1.17.0")
+    // vc57: installs the baseline profile below on first run so
+    // startup classes are AOT-compiled instead of interpreted/JIT.
+    implementation("androidx.profileinstaller:profileinstaller:1.4.0")
     implementation("androidx.activity:activity-compose:1.13.0")
     // Aligned with activity 1.13 / lifecycle 2.11 / compose BOM 2026.11.
     // Explicit: LocalLifecycleOwner + BackHandler need NavigationEvent at

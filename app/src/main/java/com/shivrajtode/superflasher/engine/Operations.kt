@@ -20,6 +20,14 @@ object SideloadFlow {
      *  recovery-sideload device and never asked USB permission). */
     val acceptedKinds: Set<DeviceKind> = setOf(DeviceKind.SIDELOAD, DeviceKind.ADB)
 
+    /** vc56: sideload NEVER reboots the target automatically (any mode).
+     *  If it is not in sideload yet, show this and wait for the user. */
+    const val MANUAL_SIDELOAD_INSTRUCTION =
+        "Phone is not in sideload yet. On the other phone open Recovery > " +
+        "Apply update > Apply from ADB (ADB sideload), keep the cable " +
+        "connected. Waiting for you — sideload will start by itself " +
+        "when the phone is ready. The app will not reboot your phone."
+
     fun matches(kind: DeviceKind, state: DetectedState): Boolean = when (kind) {
         DeviceKind.ADB -> state == DetectedState.ADB_DEVICE || state == DetectedState.RECOVERY
         DeviceKind.SIDELOAD -> state == DetectedState.SIDELOAD
@@ -111,6 +119,13 @@ class FlashEngine(private val context: Context) {
     @Volatile private var detected: DetectedDevice = DetectedDevice.NONE
     fun currentDetected(): DetectedDevice = detected
 
+    /** vc57: USB detach broadcast -> disconnected NOW, no poll wait. */
+    @Synchronized
+    fun onUsbDetached(): DetectedDevice {
+        detected = debouncer.forceNone()
+        return detected
+    }
+
     /** One raw probe (no debounce). Blocking; call on IO. */
     fun probeOnce(polling: Boolean = false): DetectedDevice {
         // While a flash/sideload/install job owns the USB link, polling
@@ -119,6 +134,12 @@ class FlashEngine(private val context: Context) {
         // itself may still probe (waitFor). Cached state is returned.
         if (com.shivrajtode.superflasher.core.OpGate.shouldPauseProbe(polling)) return detected
         val mode = currentMode()
+        if (mode != com.shivrajtode.superflasher.core.Mode.NON_ROOT && !binary.available()) {
+            // vc57: Root/Shizuku NEVER fall through to the Non-root
+            // UsbManager path (user: non-root popup ghus raha tha).
+            return DetectedDevice.NONE.copy(
+                hint = "Bundled adb/fastboot missing; reinstall the app.")
+        }
         if (mode != com.shivrajtode.superflasher.core.Mode.NON_ROOT && binary.available()) {
             return try {
                 // Polling probes give up quickly behind a job; a job's own
@@ -323,8 +344,10 @@ class FlashEngine(private val context: Context) {
 
     fun ensurePermission(info: UsbDeviceInfo, ctx: JobContext, allowInApp: Boolean = false): Boolean {
         // Non-root, plus Shizuku sideload fallback only (vc27, explicit
-        // allowInApp). Root never reaches here.
-        if (!allowInApp && currentMode() != com.shivrajtode.superflasher.core.Mode.NON_ROOT) {
+        // allowInApp). vc57 HARD guard: Root can NEVER reach the USB
+        // permission popup, even if a caller passes allowInApp.
+        if (currentMode() == com.shivrajtode.superflasher.core.Mode.ROOT ||
+            (!allowInApp && currentMode() != com.shivrajtode.superflasher.core.Mode.NON_ROOT)) {
             ctx.log("Internal: USB permission path skipped in ${currentMode().label} mode (binary transport).")
             return false
         }
@@ -349,7 +372,8 @@ class FlashEngine(private val context: Context) {
 
     /** Open a USB link. Non-root only (one-time popup); Root/Shizuku use binaries. */
     fun openUsbLink(info: UsbDeviceInfo, ctx: JobContext, allowInApp: Boolean = false): UsbLink? {
-        if (!allowInApp && currentMode() != com.shivrajtode.superflasher.core.Mode.NON_ROOT) {
+        if (currentMode() == com.shivrajtode.superflasher.core.Mode.ROOT ||
+            (!allowInApp && currentMode() != com.shivrajtode.superflasher.core.Mode.NON_ROOT)) {
             ctx.log("Internal: direct USB link skipped in ${currentMode().label} mode (binary transport).")
             return null
         }
@@ -578,14 +602,14 @@ class FlashEngine(private val context: Context) {
                 if (currentMode() == com.shivrajtode.superflasher.core.Mode.SHIZUKU &&
                     shizukuRoute != ShizukuRoute.Route.BINARY) {
                     // Shell-uid adb cannot see USB at all (vc27); the
-                    // in-app engine reboots + sideloads in one flow.
-                    // Root-started Shizuku (BINARY) reboots via adb.
+                    // in-app engine waits for manual sideload + sends.
+                    // Root-started Shizuku (BINARY) waits below too.
                     ctx.log("Shizuku adb cannot see USB devices (shell SELinux limit); using in-app engine for sideload.")
                     return sideloadInApp(ctx, zip, allowInApp = true)
                 }
-                ctx.log("Target is in normal ADB, not sideload. Rebooting it to recovery sideload…")
-                binAdb(ctx, SideloadFlow.serialArgs(info.serial) + listOf("reboot", "sideload"), 60_000)
-                info = waitForAny(setOf(DeviceKind.SIDELOAD), 90, ctx)
+                // vc56: never reboot the target automatically.
+                ctx.log(SideloadFlow.MANUAL_SIDELOAD_INSTRUCTION)
+                info = waitForAny(setOf(DeviceKind.SIDELOAD), 300, ctx)
                 Thread.sleep(2000)
             }
             if (SideloadFlow.shouldRestartShizukuServer(currentMode())) {
@@ -690,15 +714,15 @@ class FlashEngine(private val context: Context) {
     private fun sideloadInApp(ctx: JobContext, zip: File, allowInApp: Boolean): String {
         ctx.log("Waiting for recovery sideload… (target: Recovery > Apply update > ADB sideload)")
         // vc22: accept SIDELOAD immediately (vc21 waited only for ADB and
-        // looped forever, never asking the USB OK popup). If the target is
-        // in normal ADB first, reboot it into sideload, then connect to
-        // the sideload interface — connectAdb requests USB permission once.
+        // looped forever, never asking the USB OK popup).
+        // vc56: if the target is in normal ADB/recovery first, NEVER
+        // reboot it automatically — instruct the user and wait until
+        // they open Apply update > ADB sideload themselves.
         val seen = waitForAny(SideloadFlow.acceptedKinds, 90, ctx)
         if (seen.state == DetectedState.ADB_DEVICE || seen.state == DetectedState.RECOVERY) {
-            ctx.log("Target is in normal ADB, not sideload. Rebooting it to recovery sideload…")
-            val adbConn = connectAdb(ctx, 60, kinds = setOf(DeviceKind.ADB), allowInApp = allowInApp)
-            try { adbConn.reboot("sideload") } finally { invalidateAdb(adbConn) }
-            waitForAny(setOf(DeviceKind.SIDELOAD), 90, ctx)
+            ctx.log(SideloadFlow.MANUAL_SIDELOAD_INSTRUCTION)
+            waitForAny(setOf(DeviceKind.SIDELOAD), 300, ctx)
+            ctx.log("Sideload detected; connecting (USB permission popup if not granted yet)…")
         } else {
             ctx.log("Recovery sideload detected; connecting (USB permission popup if not granted yet)…")
         }
@@ -1258,8 +1282,56 @@ class FlashEngine(private val context: Context) {
         return dir
     }
 
+
+    /**
+     * vc56: Console fastboot entry (Root/Shizuku binary route).
+     * `-w`/`format` are intercepted (see ConsoleCommands.fastbootWipePlan):
+     * the bundled binary cannot exec its sibling mke2fs helper inside
+     * an APK, so it erased userdata then failed generating the image.
+     * Erasing userdata makes the bootloader/fastbootd format it —
+     * the same result as recovery Format data, in every mode.
+     */
+    private fun runFastbootConsole(ctx: JobContext, args: List<String>): BinaryTransport.Result {
+        val plan = ConsoleCommands.fastbootWipePlan(args)
+            ?: return binFastboot(ctx, args, 900_000)
+        val lines = mutableListOf<String>()
+        ctx.writingPartition(true)
+        try {
+            for (part in plan.partitions) {
+                ctx.log("Formatting $part (erase)…")
+                val r = binFastboot(ctx, plan.serialArgs + listOf("erase", part), 600_000)
+                val out = r.output.trim()
+                if (out.isNotBlank()) lines += out
+                val ok = r.exitCode == 0 && BinaryOutputParser.fastbootOk(r.output)
+                if (!ok) {
+                    if (part in plan.required) {
+                        throw IllegalStateException(
+                            "Format $part failed (exit=${r.exitCode}): " +
+                                out.lineSequence().lastOrNull { it.isNotBlank() }.orEmpty())
+                    }
+                    lines += "$part: skipped (not present on this device)"
+                    ctx.log("$part erase not OK — skipped (partition may not exist)")
+                }
+            }
+        } finally { ctx.writingPartition(false) }
+        lines += "Format done: ${plan.required.joinToString()} wiped. " +
+            "The phone will set up fresh data on next boot."
+        var exit = 0
+        if (plan.remainingArgs.isNotEmpty()) {
+            val r = binFastboot(ctx, plan.serialArgs + plan.remainingArgs, 900_000)
+            exit = r.exitCode
+            if (r.output.isNotBlank()) lines += r.output.trim()
+        }
+        return BinaryTransport.Result(exit, lines.joinToString("\n"))
+    }
+
     fun consoleCommand(ctx: JobContext, raw: String): String {
         val cmd = raw.trim()
+        // vc56: no auto reboot-to-sideload anywhere, Console included.
+        if (cmd.replace(Regex("\\s+"), " ").lowercase() in
+            setOf("adb reboot sideload", "adb reboot-sideload")) {
+            throw IllegalStateException(SideloadFlow.MANUAL_SIDELOAD_INSTRUCTION)
+        }
         if (useBinaryAdb()) {
             fun splitArgs(text: String): List<String> {
                 val out = mutableListOf<String>(); val cur = StringBuilder(); var quote: Char? = null
@@ -1279,7 +1351,7 @@ class FlashEngine(private val context: Context) {
                     // fastboot fetch lands in Download/SuperFlasher by default.
                     val rw = ConsoleCommands.rewriteFastbootFetch(
                         splitArgs(cmd.removePrefix("fastboot ").trim()), flasherDir().absolutePath)
-                    val r = binFastboot(ctx, rw.args, 900_000)
+                    val r = runFastbootConsole(ctx, rw.args)
                     val out = r.output.trim()
                     if (rw.savedTo != null && r.exitCode == 0) "$out\nSaved to: ${rw.savedTo}" else out
                 }
@@ -1293,7 +1365,7 @@ class FlashEngine(private val context: Context) {
                     if (rw.savedTo != null && r.exitCode == 0) "$out\nSaved to: ${rw.savedTo}" else out
                 }
                 currentKind() == DeviceKind.FASTBOOT ->
-                    binFastboot(ctx, splitArgs(cmd), 900_000).output.trim()
+                    runFastbootConsole(ctx, splitArgs(cmd)).output.trim()
                 else -> binShell(ctx, cmd, 900_000).trim()
             }
         }
@@ -1313,7 +1385,26 @@ class FlashEngine(private val context: Context) {
                         rest == "reboot recovery" -> { fb.rebootRecovery(); "Reboot to recovery sent" }
                         rest == "reboot fastboot" -> { fb.rebootFastbootd(); "Reboot to fastbootd sent" }
                         rest == "continue" -> fb.rawCommand("continue")
-                        rest == "-w" -> { fb.erase("userdata"); fb.erase("cache"); "Wiped userdata + cache" }
+                        rest == "-w" || rest.startsWith("-w ") ||
+                            rest == "format" || rest.startsWith("format ") ||
+                            rest.startsWith("format:") -> {
+                            val plan = ConsoleCommands.fastbootWipePlan(
+                                ConsoleCommands.splitArgs(rest))
+                                ?: throw IllegalStateException(
+                                    "Usage: fastboot -w  OR  fastboot format userdata")
+                            val done = mutableListOf<String>()
+                            for (part in plan.partitions) {
+                                try {
+                                    ctx.log("Formatting $part (erase)…")
+                                    fb.erase(part); done += part
+                                } catch (e: Exception) {
+                                    if (part in plan.required) throw e
+                                    ctx.log("$part skipped (may not exist): ${e.message}")
+                                }
+                            }
+                            "Format done: ${done.joinToString()} wiped. " +
+                                "The phone will set up fresh data on next boot."
+                        }
                         rest.startsWith("erase ") -> { val part = rest.removePrefix("erase ").trim(); fb.erase(part); "Erased $part" }
                         rest.startsWith("flashing ") -> fb.rawCommand("flashing:" + rest.removePrefix("flashing ").trim().replace(' ', ':'))
                         rest.startsWith("oem ") -> fb.rawCommand("oem " + rest.removePrefix("oem ").trim())
@@ -2094,7 +2185,7 @@ class FlashEngine(private val context: Context) {
     // the bundled official adb binary as app uid, in every mode.
     // Keys/certs persist in adbhome-wireless, so pairing is one-time.
     //
-    // vc42 lessons (Shiva hardware test):
+    // vc42 lessons (user hardware test):
     // - QR scan stuck on "loading", Cancel did nothing: cancelling the
     //   coroutine never interrupted the blocking adb process / sleeps,
     //   and mDNS discovery ran without a Wi-Fi multicast lock, so the
@@ -2182,6 +2273,31 @@ class FlashEngine(private val context: Context) {
         if (cancelled()) throw JobCancelledException()
     }
 
+    /**
+     * vc48: 1-second status ticker so QR/connect never looks frozen
+     * ("still loads") while a blocking discovery/adb call runs.
+     * Returns a stop function; always call it.
+     */
+    private fun statusTicker(
+        deadlineMs: Long, cancelled: () -> Boolean,
+        onStatus: (String) -> Unit, label: (Long) -> String,
+    ): () -> Unit {
+        val stop = java.util.concurrent.atomic.AtomicBoolean(false)
+        val t = Thread({
+            while (!stop.get() && !cancelled()) {
+                val left = ((deadlineMs - System.currentTimeMillis()) / 1000)
+                    .coerceAtLeast(0)
+                runCatching { onStatus(label(left)) }
+                var slept = 0
+                while (slept < 1000 && !stop.get()) { Thread.sleep(100); slept += 100 }
+            }
+        }, "wireless-status-ticker")
+        t.isDaemon = true
+        t.setUncaughtExceptionHandler { _, _ -> }
+        t.start()
+        return { stop.set(true) }
+    }
+
     private fun wirelessAdb(
         ctx: JobContext?, args: List<String>, timeoutMs: Long = 60_000,
         stdin: String? = null,
@@ -2201,7 +2317,16 @@ class FlashEngine(private val context: Context) {
     fun wirelessConnect(
         ctx: JobContext, host: String, port: Int,
         cancelled: () -> Boolean = { false },
+        deadlineMs: Long = 0,
     ): String {
+        // vc48: every sub-call bounded by the caller's deadline. Before,
+        // one auto-connect attempt could block 30s connect + 6s search +
+        // recursive connect, far past the 25s loop deadline = stuck loading.
+        fun remaining(): Long =
+            if (deadlineMs <= 0) Long.MAX_VALUE
+            else deadlineMs - System.currentTimeMillis()
+        fun bounded(maxMs: Long): Long =
+            minOf(maxMs, remaining()).coerceAtLeast(1_000)
         val h = host.trim()
         require(com.shivrajtode.superflasher.core.WirelessPairing.validHost(h)) {
             "Type the phone's IP address. You will see it on the other phone in " +
@@ -2212,18 +2337,19 @@ class FlashEngine(private val context: Context) {
                 "next to the IP address. It is not the pairing port."
         }
         ctx.log("Connecting to $h:$port on Wi-Fi…")
-        var r = wirelessAdb(ctx, listOf("connect", "$h:$port"), 30_000, cancelled = cancelled)
+        var r = wirelessAdb(ctx, listOf("connect", "$h:$port"), bounded(15_000), cancelled = cancelled)
         if (!com.shivrajtode.superflasher.core.WirelessPairing.connectSucceeded(r.output)) {
             // Connect port changes every time Wireless debugging
             // restarts: find the phone's current connect service.
             val found = withMulticastLock {
                 discoverViaNsd(
                     com.shivrajtode.superflasher.core.WirelessPairing.CONNECT_SERVICE_TYPE,
-                    hostHint = h, timeoutMs = 6_000, cancelled = cancelled)
+                    hostHint = h, timeoutMs = bounded(6_000), cancelled = cancelled)
             }
-            if (found != null && (found.host != h || found.port != port)) {
+            if (found != null && (found.host != h || found.port != port) &&
+                remaining() > 3_000) {
                 ctx.log("Phone found on Wi-Fi at ${found.host}:${found.port}, connecting there…")
-                return wirelessConnect(ctx, found.host, found.port, cancelled)
+                return wirelessConnect(ctx, found.host, found.port, cancelled, deadlineMs)
             }
         }
         ctx.log(r.output.trim())
@@ -2232,12 +2358,12 @@ class FlashEngine(private val context: Context) {
                 "Could not connect. " +
                     com.shivrajtode.superflasher.core.WirelessPairing.friendlyError(r.output) +
                     " If this phone was never paired with this app, pair first " +
-                    "with the QR code or the 6-digit code above.")
+                    "with the 6-digit code — no QR scan needed.")
         }
         // "connected to" can still mean offline/unauthorized: prove the
         // phone answers before showing the control panel.
         val devices = runCatching {
-            wirelessAdb(ctx, listOf("devices"), 15_000, cancelled = cancelled).output
+            wirelessAdb(ctx, listOf("devices"), bounded(6_000), cancelled = cancelled).output
         }.getOrDefault("")
         val live = com.shivrajtode.superflasher.core.WirelessPairing
             .connectedEndpoint(devices, h)
@@ -2245,12 +2371,12 @@ class FlashEngine(private val context: Context) {
             throw IllegalStateException(
                 "The phone did not answer. Keep Wireless debugging ON on the " +
                     "other phone, keep both phones on the same Wi-Fi, then tap " +
-                    "Connect again. If it still fails, pair again with the QR code.")
+                    "Connect again. If it still fails, pair again with the 6-digit code.")
         }
         setWireless(h, port)
         rememberWireless(h, port)
         val model = runCatching {
-            binShell(ctx, "getprop ro.product.model", 20_000).trim()
+            binShell(ctx, "getprop ro.product.model", bounded(6_000)).trim()
                 .lines().firstOrNull()?.trim().orEmpty()
         }.getOrDefault("")
         wirelessModel = model.ifBlank { null }
@@ -2289,7 +2415,7 @@ class FlashEngine(private val context: Context) {
         if (!com.shivrajtode.superflasher.core.WirelessPairing.pairSucceeded(r.output)) {
             // Pairing port may have changed / been typed wrong: find the
             // real pairing service on Wi-Fi (NSD, same route as Search
-            // for phones which works on Shiva's tablet) and retry once.
+            // for phones which works on user's tablet) and retry once.
             val found = discoverViaNsd(
                 com.shivrajtode.superflasher.core.WirelessPairing.PAIRING_SERVICE_TYPE,
                 hostHint = h, timeoutMs = 6_000, cancelled = cancelled)
@@ -2326,126 +2452,157 @@ class FlashEngine(private val context: Context) {
         cancelled: () -> Boolean = { false },
         onStatus: (String) -> Unit = {},
     ): String = withMulticastLock {
-        // vc44 root cause: adb server mDNS often started before the
-        // multicast lock existed, so `adb mdns services` saw nothing
-        // forever (QR never connected), while Android NSD search
-        // worked. Restart wireless adb server under the lock, and
-        // discover the pairing service via NSD first.
-        runCatching { wirelessAdb(ctx, listOf("kill-server"), 10_000, cancelled = cancelled) }
-        runCatching { wirelessAdb(ctx, listOf("start-server"), 15_000, cancelled = cancelled) }
+        // vc48 root causes of "after scanning QR it still loads":
+        // 1) discovery ran adb-mdns (6s) THEN NSD (4s) per loop and the
+        //    countdown only updated between loops -> frozen "Waiting…".
+        // 2) after pairing, auto-connect never used NSD (the proven
+        //    Search route), only adb mdns which often sees nothing, and
+        //    each attempt could block far past its deadline.
+        // Now: NSD first, 1s status ticker with clear steps, every call
+        // deadline-bounded, pair retried once, connect via NSD.
+        runCatching { wirelessAdb(ctx, listOf("kill-server"), 8_000, cancelled = cancelled) }
+        runCatching { wirelessAdb(ctx, listOf("start-server"), 10_000, cancelled = cancelled) }
         val deadline = System.currentTimeMillis() + timeoutMs
         ctx.log("Waiting for QR scan…")
         var endpoint: com.shivrajtode.superflasher.core.WirelessPairing.MdnsService? = null
-        var lastShownSec = -1L
-        while (System.currentTimeMillis() < deadline) {
-            ctx.checkCancelled()
-            if (cancelled()) throw JobCancelledException()
-            val leftSec = ((deadline - System.currentTimeMillis()) / 1000).coerceAtLeast(0)
-            if (leftSec != lastShownSec) {
-                lastShownSec = leftSec
-                onStatus(
-                    "Waiting for the other phone to scan the QR code… " +
-                        "(${leftSec}s left. You can tap Cancel any time.)")
-            }
-            val services = runCatching {
-                com.shivrajtode.superflasher.core.WirelessPairing.parseMdnsServices(
-                    wirelessAdb(ctx, listOf("mdns", "services"), 6_000, cancelled = cancelled).output)
-            }.getOrElse { e ->
-                if (e is JobCancelledException) throw e
-                emptyList()
-            }
-            endpoint = com.shivrajtode.superflasher.core.WirelessPairing
-                .pairingEndpoint(services, pairing.serviceName)
-            if (endpoint != null) break
-            // NSD route (same as Search for phones): resolve the
-            // pairing service the target advertised after scanning.
-            endpoint = discoverViaNsd(
-                com.shivrajtode.superflasher.core.WirelessPairing.PAIRING_SERVICE_TYPE,
-                nameHint = pairing.serviceName, timeoutMs = 4_000,
-                cancelled = cancelled)
-            if (endpoint != null) break
-            sleepCancellable(500, cancelled)
+        val stopTicker = statusTicker(deadline, cancelled, onStatus) { left ->
+            "Step 1 of 3: Waiting for the other phone to scan the QR code… " +
+                "(${left}s left. You can tap Cancel any time.)"
         }
+        try {
+            while (System.currentTimeMillis() < deadline) {
+                ctx.checkCancelled()
+                if (cancelled()) throw JobCancelledException()
+                // NSD first: same route as Search for phones (proven).
+                endpoint = discoverViaNsd(
+                    com.shivrajtode.superflasher.core.WirelessPairing.PAIRING_SERVICE_TYPE,
+                    nameHint = pairing.serviceName, timeoutMs = 5_000,
+                    cancelled = cancelled)
+                if (endpoint != null) break
+                val services = runCatching {
+                    com.shivrajtode.superflasher.core.WirelessPairing.parseMdnsServices(
+                        wirelessAdb(ctx, listOf("mdns", "services"), 3_000,
+                            cancelled = cancelled).output)
+                }.getOrElse { e ->
+                    if (e is JobCancelledException) throw e
+                    emptyList()
+                }
+                endpoint = com.shivrajtode.superflasher.core.WirelessPairing
+                    .pairingEndpoint(services, pairing.serviceName)
+                if (endpoint != null) break
+                sleepCancellable(300, cancelled)
+            }
+        } finally { stopTicker() }
         val ep = endpoint ?: throw IllegalStateException(
             "The scan was not seen in time. On the other phone open " +
                 "Developer options > Wireless debugging > Pair device with " +
                 "QR code and scan the QR on this screen. Both phones must " +
-                "be on the same Wi-Fi. You can also use the 6-digit code below.")
-        onStatus("Phone found. Pairing…")
+                "be on the same Wi-Fi. Easier: use Search for phones or " +
+                "the 6-digit code — no QR scan needed there.")
+        // Remember the phone now, so even if pairing/connect fails the
+        // screen can pre-fill its IP for the code/manual fallback.
+        rememberPairedHost(ep.host)
         ctx.log("QR scanned by ${ep.host}; pairing…")
-        val r = wirelessAdb(
-            ctx, listOf("pair", "${ep.host}:${ep.port}", pairing.password), 45_000,
-            cancelled = cancelled,
-        )
-        ctx.log(r.output.trim())
-        if (!com.shivrajtode.superflasher.core.WirelessPairing.pairSucceeded(r.output)) {
+        var pairOutput = ""
+        var paired = false
+        for (attempt in 1..2) {
+            onStatus("Step 2 of 3: Phone found (${ep.host}). Pairing…" +
+                if (attempt > 1) " (try $attempt)" else "")
+            val r = wirelessAdb(
+                ctx, listOf("pair", "${ep.host}:${ep.port}", pairing.password),
+                20_000, cancelled = cancelled,
+            )
+            pairOutput = r.output
+            ctx.log(r.output.trim())
+            if (com.shivrajtode.superflasher.core.WirelessPairing
+                    .pairSucceeded(r.output)) { paired = true; break }
+            if (cancelled()) throw JobCancelledException()
+            if (attempt == 1) sleepCancellable(1_000, cancelled)
+        }
+        if (!paired) {
             throw IllegalStateException(
-                com.shivrajtode.superflasher.core.WirelessPairing.friendlyError(r.output))
+                com.shivrajtode.superflasher.core.WirelessPairing
+                    .friendlyError(pairOutput) +
+                    " The phone IP ${ep.host} is filled in below — " +
+                    "try the 6-digit code, it is easier.")
         }
         val pairedHost =
-            com.shivrajtode.superflasher.core.WirelessPairing.pairedHost(r.output) ?: ep.host
+            com.shivrajtode.superflasher.core.WirelessPairing
+                .pairedHost(pairOutput) ?: ep.host
         rememberPairedHost(pairedHost)
-        onStatus("Paired! Now connecting by itself…")
         connectAfterPairing(ctx, pairedHost, cancelled, onStatus)
     }
 
     /**
-     * After pairing, connect by itself: adb often auto-connects, and
-     * the connect service appears on Wi-Fi within a few seconds.
-     * Bounded (~25 s), cancellable, and if discovery finds nothing the
-     * paired IP stays saved so the screen pre-fills it and only asks
-     * for the connect port — never an endless mDNS loop.
+     * After pairing, connect by itself. vc48: NSD connect discovery
+     * (proven Search route) + adb devices + adb mdns, all bounded by
+     * one hard 30s deadline passed into wirelessConnect, with a 1s
+     * status ticker. If it still cannot connect, pairing stays saved
+     * and the caller pre-fills the IP for Search/manual fallback.
      */
     private fun connectAfterPairing(
         ctx: JobContext, host: String,
         cancelled: () -> Boolean = { false },
         onStatus: (String) -> Unit = {},
     ): String = withMulticastLock {
-        val deadline = System.currentTimeMillis() + 25_000
+        val deadline = System.currentTimeMillis() + 30_000
         var attempt = 0
-        while (System.currentTimeMillis() < deadline) {
-            ctx.checkCancelled()
-            if (cancelled()) throw JobCancelledException()
-            attempt++
-            // 1) adb may already have auto-connected after pairing.
-            val devices = runCatching {
-                wirelessAdb(ctx, listOf("devices"), 6_000, cancelled = cancelled).output
-            }.getOrElse { e -> if (e is JobCancelledException) throw e else "" }
-            com.shivrajtode.superflasher.core.WirelessPairing
-                .connectedEndpoint(devices, host)?.let { (h, p) ->
-                    return@withMulticastLock wirelessConnect(ctx, h, p, cancelled)
-                }
-            // 2) Find the connect service on Wi-Fi and connect to it.
-            val services = runCatching {
-                com.shivrajtode.superflasher.core.WirelessPairing.parseMdnsServices(
-                    wirelessAdb(ctx, listOf("mdns", "services"), 6_000, cancelled = cancelled).output)
-            }.getOrElse { e ->
-                if (e is JobCancelledException) throw e
-                emptyList()
-            }
-            val ep = com.shivrajtode.superflasher.core.WirelessPairing
-                .connectEndpoint(services, host)
-            if (ep != null) {
-                try {
-                    return@withMulticastLock wirelessConnect(ctx, ep.host, ep.port, cancelled)
-                } catch (e: JobCancelledException) {
-                    throw e
-                } catch (e: Exception) {
-                    ctx.log("Auto-connect try $attempt did not work yet: ${e.message}")
-                }
-            }
-            onStatus("Paired! Connecting… (try $attempt)")
-            sleepCancellable(1_500, cancelled)
+        val stopTicker = statusTicker(deadline, cancelled, onStatus) { left ->
+            "Step 3 of 3: Paired ✓ Connecting to $host… (${left}s left)"
         }
-        "Paired successfully. Pairing is saved in this app.\n" +
-            "One last step: type the connect port shown on the other " +
-            "phone's Wireless debugging screen in the Connect box below " +
-            "(the IP $host is already filled) and tap Connect."
+        try {
+            while (System.currentTimeMillis() < deadline - 2_000) {
+                ctx.checkCancelled()
+                if (cancelled()) throw JobCancelledException()
+                attempt++
+                // 1) adb may already have auto-connected after pairing.
+                val devices = runCatching {
+                    wirelessAdb(ctx, listOf("devices"), 4_000,
+                        cancelled = cancelled).output
+                }.getOrElse { e -> if (e is JobCancelledException) throw e else "" }
+                com.shivrajtode.superflasher.core.WirelessPairing
+                    .connectedEndpoint(devices, host)?.let { (h, p) ->
+                        return@withMulticastLock wirelessConnect(
+                            ctx, h, p, cancelled, deadline)
+                    }
+                // 2) NSD connect service (same route as Search).
+                val nsdEp = discoverViaNsd(
+                    com.shivrajtode.superflasher.core.WirelessPairing.CONNECT_SERVICE_TYPE,
+                    hostHint = host, timeoutMs = 5_000, cancelled = cancelled)
+                // 3) adb mdns fallback, same host only.
+                val ep = nsdEp ?: runCatching {
+                    com.shivrajtode.superflasher.core.WirelessPairing.parseMdnsServices(
+                        wirelessAdb(ctx, listOf("mdns", "services"), 3_000,
+                            cancelled = cancelled).output)
+                }.getOrElse { e ->
+                    if (e is JobCancelledException) throw e else emptyList()
+                }.let {
+                    com.shivrajtode.superflasher.core.WirelessPairing
+                        .connectEndpoint(it, host)
+                }
+                if (ep != null) {
+                    try {
+                        return@withMulticastLock wirelessConnect(
+                            ctx, ep.host, ep.port, cancelled, deadline)
+                    } catch (e: JobCancelledException) {
+                        throw e
+                    } catch (e: Exception) {
+                        ctx.log("Auto-connect try $attempt did not work yet: ${e.message}")
+                    }
+                }
+                sleepCancellable(800, cancelled)
+            }
+        } finally { stopTicker() }
+        "Paired successfully ✓ Pairing is saved in this app.\n" +
+            "Connecting by itself did not finish. No need to pair again: " +
+            "tap Search for phones and tap your phone, or type the " +
+            "connect port from the other phone's Wireless debugging " +
+            "screen below (IP $host is already filled) and tap Connect."
     }
 
     /**
      * Discover an adb mDNS service via Android NSD — the same route
-     * as "Search for phones", which is hardware-proven on Shiva's
+     * as "Search for phones", which is hardware-proven on user's
      * tablet while adb-server mDNS saw nothing (vc43 QR failure).
      * Blocking; cancellable; null on timeout/failure, never throws
      * except JobCancelledException.
@@ -2469,10 +2626,24 @@ class FlashEngine(private val context: Context) {
             override fun onStopDiscoveryFailed(type: String, errorCode: Int) {}
             override fun onServiceLost(info: android.net.nsd.NsdServiceInfo) {}
             override fun onServiceFound(info: android.net.nsd.NsdServiceInfo) {
-                if (nameHint != null && info.serviceName != nameHint) return
+                if (nameHint != null && info.serviceName != nameHint &&
+                    !info.serviceName.startsWith("$nameHint ")) return
+                resolve(info, 0)
+            }
+            // Android NSD allows one resolve at a time and fails with
+            // ALREADY_ACTIVE under contention; retry a few times instead
+            // of silently giving up (a QR-stuck cause).
+            fun resolve(info: android.net.nsd.NsdServiceInfo, tries: Int) {
                 @Suppress("DEPRECATION")
                 nsd.resolveService(info, object : android.net.nsd.NsdManager.ResolveListener {
-                    override fun onResolveFailed(i: android.net.nsd.NsdServiceInfo, e: Int) {}
+                    override fun onResolveFailed(i: android.net.nsd.NsdServiceInfo, e: Int) {
+                        if (tries < 3 && result.get() == null) {
+                            Thread {
+                                try { Thread.sleep(400) } catch (_: Throwable) {}
+                                resolve(i, tries + 1)
+                            }.apply { isDaemon = true; start() }
+                        }
+                    }
                     override fun onServiceResolved(resolved: android.net.nsd.NsdServiceInfo) {
                         val addr = resolved.host?.hostAddress ?: return
                         if (hostHint != null && addr != hostHint) return
@@ -2520,6 +2691,43 @@ class FlashEngine(private val context: Context) {
             "exec-out","screenrecord","--output-format=h264","--size=${w}x${h}",
             "--bit-rate","4000000","--time-limit","170","-"))
     }
+    /**
+     * Start other-phone SOUND: push tiny audio server (REMOTE_SUBMIX
+     * capture, same route scrcpy uses; Android 11+, 12+ out of the
+     * box) and stream raw PCM 48kHz stereo to caller. Caller destroys
+     * the process. Throws with easy message if push/start fails.
+     */
+    fun startWirelessAudioStream(): Process {
+        requireWireless()
+        val jar = File(context.cacheDir, "sf-audio.jar")
+        context.assets.open("sf-audio.jar").use { input ->
+            jar.outputStream().use { input.copyTo(it) }
+        }
+        val push = wirelessAdb(null, listOf("-s", "$wirelessHost:$wirelessPort",
+            "push", jar.absolutePath, "/data/local/tmp/sf-audio.jar"), 30_000)
+        if (push.exitCode != 0) throw IllegalStateException(
+            "Could not send the sound helper to the other phone.")
+        return binary.startWirelessStream(listOf("-s", "$wirelessHost:$wirelessPort",
+            "exec-out", "CLASSPATH=/data/local/tmp/sf-audio.jar",
+            "app_process", "/",
+            "com.shivrajtode.superflasher.server.AudioMain"))
+    }
+    /** vc50: which sound route the helper actually got: dup/submix/fail. */
+    fun wirelessAudioMode(): String? {
+        if (!wirelessConnected) return null
+        val out = runCatching { wirelessAdb(null, listOf("-s",
+            "$wirelessHost:$wirelessPort", "shell",
+            "cat /data/local/tmp/sf-audio-mode.txt"), 10_000).output }
+            .getOrDefault("").trim().lines().lastOrNull()?.trim()
+        return out?.takeIf { it in setOf("dup", "submix", "fail") }
+    }
+    fun wirelessTargetSdk(): Int? {
+        if (!wirelessConnected) return null
+        val out = runCatching { wirelessAdb(null, listOf("-s",
+            "$wirelessHost:$wirelessPort", "shell",
+            "getprop ro.build.version.sdk"), 10_000).output }.getOrDefault("")
+        return out.trim().lines().lastOrNull()?.trim()?.toIntOrNull()
+    }
     fun wirelessDisconnect(): String {
         invalidateAdb()
         val host = wirelessHost
@@ -2560,6 +2768,43 @@ class FlashEngine(private val context: Context) {
         )
         if (r.exitCode != 0) throw IllegalStateException(
             "The phone did not accept the button press. Is it still on the same Wi-Fi?")
+    }
+
+    /** Is the other phone on its lock screen? null = could not tell. */
+    fun wirelessIsLocked(): Boolean? {
+        if (!wirelessConnected) return null
+        val out = runCatching {
+            wirelessAdb(null, listOf("-s", "$wirelessHost:$wirelessPort",
+                "shell", "dumpsys", "window", "policy"), 10_000).output
+        }.getOrDefault("")
+        com.shivrajtode.superflasher.core.WirelessPairing.parseLocked(out)
+            ?.let { return it }
+        val trust = runCatching {
+            wirelessAdb(null, listOf("-s", "$wirelessHost:$wirelessPort",
+                "shell", "dumpsys", "trust"), 10_000).output
+        }.getOrDefault("")
+        return com.shivrajtode.superflasher.core.WirelessPairing.parseLocked(trust)
+    }
+
+    /**
+     * Wake the other phone and swipe up so the pattern/PIN screen
+     * shows ON THAT PHONE. Android blocks capturing the secure
+     * lockscreen (FLAG_SECURE) in screenrecord/screencap/scrcpy, so
+     * the pattern itself can never appear here — user enters it on
+     * the other phone and the live screen resumes after unlock.
+     */
+    fun wirelessWakeToLock(screenW: Int, screenH: Int) {
+        requireWireless()
+        runCatching {
+            wirelessAdb(null, listOf("-s", "$wirelessHost:$wirelessPort",
+                "shell", "input", "keyevent", "224"), 10_000) // WAKEUP
+        }
+        if (screenW > 0 && screenH > 0) {
+            runCatching {
+                wirelessSwipe(screenW / 2, (screenH * 0.85).toInt(),
+                    screenW / 2, (screenH * 0.35).toInt(), 350)
+            }
+        }
     }
 
     /** Tap on the other phone's screen (real screen pixels). */

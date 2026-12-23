@@ -6,7 +6,6 @@ import android.net.Uri
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -78,7 +77,7 @@ fun ScreenHeader(title: String, onBack: () -> Unit) {
         Box(
             Modifier.size(44.dp).clip(CircleShape)
                 .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                .clickable(onClick = onBack),
+                .appClickable(onClick = onBack),
             contentAlignment = Alignment.Center,
         ) {
             Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
@@ -188,7 +187,7 @@ fun AboutScreen(onBack: () -> Unit) {
                 ListItem(
                     headlineContent = { Text(label) },
                     supportingContent = { Text(url) },
-                    modifier = Modifier.clickable { open(url) },
+                    modifier = Modifier.appClickable { open(url) },
                 )
             }
             Spacer(Modifier.height(16.dp))

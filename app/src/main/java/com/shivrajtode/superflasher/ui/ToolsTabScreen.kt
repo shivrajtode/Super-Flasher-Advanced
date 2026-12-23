@@ -1,6 +1,5 @@
 package com.shivrajtode.superflasher.ui
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -80,6 +79,12 @@ fun ToolsTabScreen(
                 .padding(top = 16.dp, bottom = 130.dp),
         ) {
             Text(
+                "SUPER FLASHER",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.primary,
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
                 "Tools",
                 style = MaterialTheme.typography.headlineMedium,
                 fontWeight = FontWeight.Bold,
@@ -92,7 +97,7 @@ fun ToolsTabScreen(
             Spacer(Modifier.height(16.dp))
             tools.forEach { tool ->
                 ArrowSection(tool.title, tool.subtitle,
-                    expanded = openSection == tool.id,
+                    expanded = openSection == tool.id, iconRes = tool.iconRes,
                     onToggle = {
                         openSection = if (openSection == tool.id) null else tool.id
                         UiMemory.toolsOpenSection = openSection

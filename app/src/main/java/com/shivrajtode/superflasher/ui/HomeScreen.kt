@@ -3,7 +3,6 @@ package com.shivrajtode.superflasher.ui
 import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -59,6 +58,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
@@ -150,28 +152,41 @@ fun HomeScreen(
         if (initialAction != null) pendingAction = initialAction
     }
     var deviceMonitoringReady by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) {
+    // vc57: attach/detach receiver in EVERY mode (presence only, never
+    // a permission ask). Detach = disconnected instantly (was: poll
+    // 3s + debounce = card showed connected ~5s after unplug).
+    // Keyed on mode so switching modes re-registers cleanly instead
+    // of leaving a stale Non-root receiver alive in Root mode.
+    LaunchedEffect(mode) {
         withFrameNanos { }
         delay(600)
-        // Root/Shizuku: detection is binary-probe polling only, no USB
-        // attach receiver and no permission popup. Non-root may use the
-        // attach/detach broadcast for presence (still no permission ask).
-        val receiver = if (deps.engine.currentMode() == Mode.NON_ROOT) {
-            deps.engine.usb.registerAttachDetach { refresh() }
-        } else null
+        val receiver = deps.engine.usb.registerAttachDetachAction { action ->
+            if (action == android.hardware.usb.UsbManager.ACTION_USB_DEVICE_DETACHED) {
+                deps.engine.onUsbDetached()
+                device = DetectedDevice.NONE
+            } else {
+                refresh(force = true)
+            }
+        }
         try {
             refresh(force = true)
             deviceMonitoringReady = true
             awaitCancellation()
         } finally {
-            receiver?.let { deps.engine.usb.unregister(it) }
+            deps.engine.usb.unregister(receiver)
         }
     }
-    LaunchedEffect(deviceMonitoringReady, settings.deviceAutoCheck) {
+    // vc57: poll only while the app is actually on screen. Before,
+    // the 3s binary-probe loop kept spawning adb/fastboot processes
+    // even with the app backgrounded — battery + lag on return.
+    val lifecycleOwner = LocalLifecycleOwner.current
+    LaunchedEffect(deviceMonitoringReady, settings.deviceAutoCheck, lifecycleOwner) {
         if (deviceMonitoringReady && settings.deviceAutoCheck) {
-            while (true) {
-                delay(3000)
-                refresh()
+            lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                while (true) {
+                    delay(3000)
+                    refresh()
+                }
             }
         }
     }
@@ -306,6 +321,9 @@ fun HomeScreen(
                     else -> MaterialTheme.colorScheme.secondaryContainer
                 },
             ),
+        
+            elevation = CardDefaults.cardElevation(defaultElevation = appCardElevation()),
+            border = appCardBorder(),
         ) {
             Column(Modifier.padding(18.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -411,11 +429,14 @@ fun HomeScreen(
                         Card(
                             Modifier.weight(1f).heightIn(min = 104.dp)
                                 .alpha(if (blocked) 0.45f else 1f)
-                                .clickable { openAction(action) },
+                                .appClickable { openAction(action) },
                             shape = MaterialTheme.shapes.large,
                             colors = CardDefaults.cardColors(
                                 containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
                             ),
+                        
+                            elevation = CardDefaults.cardElevation(defaultElevation = appCardElevation()),
+                            border = appCardBorder(),
                         ) {
                             Column(Modifier.padding(14.dp)) {
                                 Icon(
@@ -565,7 +586,7 @@ fun HomeScreen(
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     rowParts.forEach { part ->
                         Card(
-                            Modifier.weight(1f).clickable { partition = part },
+                            Modifier.weight(1f).appClickable { partition = part },
                             shape = MaterialTheme.shapes.medium,
                             colors = CardDefaults.cardColors(
                                 containerColor = if (partition == part) {
@@ -574,6 +595,9 @@ fun HomeScreen(
                                     MaterialTheme.colorScheme.surfaceContainerHigh
                                 },
                             ),
+                        
+                            elevation = CardDefaults.cardElevation(defaultElevation = appCardElevation()),
+                            border = appCardBorder(),
                         ) {
                             Text(
                                 part,
@@ -678,7 +702,7 @@ fun HomeScreen(
                                 ) {
                                     rowParts.forEach { part ->
                                         Card(
-                                            Modifier.weight(1f).clickable {
+                                            Modifier.weight(1f).appClickable {
                                                 partition = part
                                                         pickerFor = "flash"
                                             },
@@ -686,6 +710,9 @@ fun HomeScreen(
                                             colors = CardDefaults.cardColors(
                                                 containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                                             ),
+                                        
+                                            elevation = CardDefaults.cardElevation(defaultElevation = appCardElevation()),
+                                            border = appCardBorder(),
                                         ) {
                                             Text(
                                                 part,

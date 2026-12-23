@@ -225,17 +225,25 @@ class DetectionDebouncer(private val required: Int = 2) {
         } else {
             count = if (pending == next.state) count + 1 else 1
             pending = next.state
-            // Disappearing (NONE/UNKNOWN) needs one extra consecutive poll:
-            // a transient empty probe right after Files shell work or a tab
-            // switch must never blank a working device card.
-            val needed = if (current.state != DetectedState.NONE &&
-                (next.state == DetectedState.NONE || next.state == DetectedState.UNKNOWN_USB)
-            ) required + 1 else required
+            // vc57: disappearing needs `required` polls (was required+1:
+            // 3 polls x 3s = card showed connected ~5-9s after unplug,
+            // user's report). Real unplug is instant via the USB detach
+            // broadcast (forceNone); this is only the poll fallback, and
+            // 2 consecutive empties still guards transient probe blanks.
+            val needed = required
             if (count >= needed) {
                 current = next
                 count = 0
             }
         }
+        return current
+    }
+
+    /** USB detach broadcast is authoritative: disconnect is instant. */
+    fun forceNone(): DetectedDevice {
+        current = DetectedDevice.NONE
+        pending = DetectedState.NONE
+        count = 0
         return current
     }
 }

@@ -85,7 +85,7 @@ class UpdaterTest {
     }
 
     @Test fun sameVersionNameHigherVersionCodeIsUpdate() {
-        // Case: installed 1.0.2-beta vc45, published vc46.
+        // user's case: installed 1.0.2-beta vc45, published vc46.
         val rel = Updater.parseUpdateJson(updateJson)!!
         assertTrue(Updater.isNewer(rel, "1.0.2-beta", 45))
         assertTrue(

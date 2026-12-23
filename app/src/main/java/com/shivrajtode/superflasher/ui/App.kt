@@ -19,6 +19,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.padding
@@ -92,6 +94,9 @@ import kotlin.coroutines.coroutineContext
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -129,6 +134,26 @@ fun SuperFlasherApp() {
         }
     }
     LaunchedEffect(Unit) { refreshModePermission() }
+    // vc57: USB-attach alias ON only in Non-root. Root/Shizuku must
+    // never trigger Android's USB popup on plug-in.
+    LaunchedEffect(mode) {
+        withContext(Dispatchers.IO) {
+            try {
+                val pm = context.packageManager
+                val alias = android.content.ComponentName(
+                    context, "com.shivrajtode.superflasher.UsbAttachAlias")
+                val want = if (mode == com.shivrajtode.superflasher.core.Mode.NON_ROOT)
+                    android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+                else
+                    android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED
+                if (pm.getComponentEnabledSetting(alias) != want) {
+                    pm.setComponentEnabledSetting(
+                        alias, want,
+                        android.content.pm.PackageManager.DONT_KILL_APP)
+                }
+            } catch (_: Throwable) { /* popup guard is best-effort */ }
+        }
+    }
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -179,8 +204,19 @@ fun SuperFlasherApp() {
             TabItem("Console", R.drawable.ic_terminal),
             TabItem("Settings", R.drawable.ic_gear),
         ) }
-        val jobState = deps?.jobs?.state?.collectAsState()?.value
-        val badges = if (jobState?.status == JobStatus.RUNNING) mapOf(0 to 1) else emptyMap()
+        // vc57 perf: root collects only two booleans (distinct), NOT the
+        // whole JobState. Before, every progress/log tick recomposed the
+        // entire app (current screen included) — visible lag during jobs.
+        // The popup collects the full state itself (JobSheetHost below).
+        val jobRunning by remember(deps) {
+            deps?.jobs?.state?.map { it.status == JobStatus.RUNNING }
+                ?.distinctUntilChanged() ?: flowOf(false)
+        }.collectAsState(false)
+        val jobPopupShowing by remember(deps) {
+            deps?.jobs?.state?.map { it.status != JobStatus.IDLE }
+                ?.distinctUntilChanged() ?: flowOf(false)
+        }.collectAsState(false)
+        val badges = if (jobRunning) mapOf(0 to 1) else emptyMap()
         val showSetup = !settings.onboardingDone || sub == SubScreen.SETUP
         val backdrop = rememberBackdrop(
             enabled = backdropReady && !showSetup && settings.floatingBar && settings.liquidGlass && settings.blurEnabled,
@@ -188,7 +224,7 @@ fun SuperFlasherApp() {
         val selectTab: (Int) -> Unit = { index ->
             // vc46: tapping a tab is a FRESH entry -> top of the tab.
             // Back from a tool does not come through here, so Tools
-            // keeps its place on back (Shiva's vc44 request).
+            // keeps its place on back (user's vc44 request).
             if (index == 3) UiMemory.scroll.remove("tools")
             tab = index
             sub = SubScreen.NONE
@@ -217,7 +253,6 @@ fun SuperFlasherApp() {
             }
         }
 
-        val jobPopupShowing = jobState != null && jobState.status != JobStatus.IDLE
         // Software blur snapshot: guaranteed even when device blur is off
         // or RenderEffect no-ops. Captured once when the popup appears.
         var blurredBackdrop by remember { mutableStateOf<Bitmap?>(null) }
@@ -380,8 +415,8 @@ fun SuperFlasherApp() {
         }
 
         val d = deps
-        if (d != null && jobState != null && jobState.status != JobStatus.IDLE) {
-            JobSheet(d, jobState, mode, settings.blurEnabled) { d.jobs.clear() }
+        if (d != null && jobPopupShowing) {
+            JobSheetHost(d, mode, settings.blurEnabled)
         }
         // Inbuilt updates: check GitHub Releases on launch; a newer
         // version shows the update popup (not during first setup).
@@ -464,17 +499,25 @@ private fun PageTransition(
     ) {
         AppBackground(settings)
         key(screenKey) {
-            val progress = remember { if (tab != previousTab) Animatable(0f) else null }
-            val transition = if (progress != null) {
-                LaunchedEffect(progress) {
-                    progress.animateTo(1f, animationSpec = tween(durationMillis = 180))
-                }
-                Modifier.graphicsLayer {
-                    translationX = 16.dp.toPx() * (1f - progress.value)
-                    alpha = 0.6f + 0.4f * progress.value
-                }
-            } else {
-                Modifier
+            // vc52: EVERY opening animates — tab switch slides sideways,
+            // tool/sub-screen opening rises gently. Single screen only,
+            // no ghost/overlap (old screen is gone before this composes).
+            val direction = when {
+                tab > previousTab -> 1f
+                tab < previousTab -> -1f
+                else -> 0f
+            }
+            val progress = remember { Animatable(0f) }
+            LaunchedEffect(progress) {
+                progress.animateTo(1f, animationSpec = tween(durationMillis = 230))
+            }
+            val transition = Modifier.graphicsLayer {
+                val rest = 1f - progress.value
+                translationX = direction * 22.dp.toPx() * rest
+                translationY = if (direction == 0f) 14.dp.toPx() * rest else 0f
+                alpha = 0.35f + 0.65f * progress.value
+                scaleX = 0.992f + 0.008f * progress.value
+                scaleY = 0.992f + 0.008f * progress.value
             }
             Box(
                 Modifier.widthIn(max = 900.dp).fillMaxSize().align(Alignment.TopCenter).then(transition),
@@ -611,6 +654,16 @@ private fun SplashMorph(modifier: Modifier, onFinish: () -> Unit) {
 }
 
 @Composable
+private fun JobSheetHost(deps: AppDeps, mode: Mode, blurEnabled: Boolean) {
+    // Full job state is collected HERE only, so progress/log ticks
+    // recompose the popup, never the screen behind it (vc57).
+    val state by deps.jobs.state.collectAsState()
+    if (state.status != JobStatus.IDLE) {
+        JobSheet(deps, state, mode, blurEnabled) { deps.jobs.clear() }
+    }
+}
+
+@Composable
 private fun JobSheet(
     deps: AppDeps,
     state: com.shivrajtode.superflasher.core.JobState,
@@ -623,7 +676,11 @@ private fun JobSheet(
     val running = state.status == JobStatus.RUNNING
     val scroll = rememberTopScrollState()
     LaunchedEffect(state.log.size) {
-        scroll.animateScrollTo(scroll.maxValue)
+        // vc57 popup fix: follow new lines only if already near the
+        // bottom; if user scrolled up to read, never yank him down.
+        if (scroll.maxValue == 0 || scroll.value >= scroll.maxValue - 240) {
+            scroll.animateScrollTo(scroll.maxValue)
+        }
     }
     // Live device state for the small chip above the big popup. Reads
     // the detector cache only (never probes during a job, so the
@@ -706,7 +763,11 @@ private fun JobSheet(
                     colors = CardDefaults.cardColors(
                         containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                     ),
-                    modifier = Modifier.fillMaxWidth(),
+                    // vc57: bounded height so buttons are ALWAYS
+                    // visible; only the log area shrinks/scrolls.
+                    modifier = Modifier.fillMaxWidth().heightIn(max = 640.dp),
+                    elevation = CardDefaults.cardElevation(defaultElevation = appCardElevation()),
+                    border = appCardBorder(),
                 ) {
                     Column(Modifier.padding(24.dp)) {
                         Text(
@@ -750,14 +811,34 @@ private fun JobSheet(
                         }
                         Card(
                             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-                            modifier = Modifier.fillMaxWidth().height(260.dp),
+                            modifier = Modifier.fillMaxWidth()
+                                .weight(1f, fill = false)
+                                .heightIn(min = 140.dp, max = 360.dp),
+                        
+                            elevation = CardDefaults.cardElevation(defaultElevation = appCardElevation()),
+                            border = appCardBorder(),
                         ) {
-                            Text(
-                                state.log.joinToString("\n"),
-                                fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
-                                style = MaterialTheme.typography.bodySmall,
-                                modifier = Modifier.verticalScroll(scroll).padding(10.dp),
-                            )
+                            // vc57: render only the log tail. Joining +
+                            // laying out up to 2400 lines on every tick
+                            // was a major lag source; Copy log / saved
+                            // log still carry the full log.
+                            val logTail = remember(state.log.size, state.log.lastOrNull()) {
+                                state.log.takeLast(300).joinToString("\n")
+                            }
+                            // vc57: draggable scrollbar thumb (same as
+                            // every list), full lines never half-cut:
+                            // bottom padding lets the last line scroll
+                            // fully into view above the card edge.
+                            FastScrollColumn(state = scroll) {
+                                Text(
+                                    logTail,
+                                    fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    modifier = Modifier.padding(
+                                        start = 10.dp, end = 30.dp,
+                                        top = 10.dp, bottom = 16.dp),
+                                )
+                            }
                         }
                         Spacer(Modifier.height(16.dp))
                         Row(

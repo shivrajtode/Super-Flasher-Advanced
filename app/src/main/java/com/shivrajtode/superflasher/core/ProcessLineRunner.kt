@@ -8,7 +8,7 @@ import java.util.concurrent.TimeUnit
  * Runs a child process and drains its merged output on a daemon reader
  * thread that can NEVER crash the app.
  *
- * vc40 crash (Shiva, patch boot -> Cancel): cancelling destroyed the
+ * vc40 crash (user, patch boot -> Cancel): cancelling destroyed the
  * process while the reader thread was blocked in readLine(); Android
  * threw InterruptedIOException ("read interrupted by close() on another
  * thread") on that thread, nothing caught it, and the whole app died.

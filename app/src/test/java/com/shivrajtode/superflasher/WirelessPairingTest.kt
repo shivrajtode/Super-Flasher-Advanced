@@ -65,7 +65,7 @@ class WirelessPairingTest {
     }
 
     @Test fun pairedHostFromPairOutput() {
-        // Shiva vc42: code pairing succeeded for this exact phone; the
+        // user vc42: code pairing succeeded for this exact phone; the
         // IP must be remembered + pre-filled for the connect step.
         assertEquals("192.168.174.172", WirelessPairing.pairedHost(
             "Successfully paired to 192.168.174.172:38119 [guid=adb-4f90e433-Dqi7IU]"))
@@ -143,5 +143,100 @@ class WirelessVc45Test {
             com.shivrajtode.superflasher.core.WirelessPairing.MdnsService("b", wp.CONNECT_SERVICE_TYPE, "10.0.0.5", 37001))
         org.junit.Assert.assertEquals(40001, wp.pairingEndpointForHost(services, "10.0.0.5")?.port)
         org.junit.Assert.assertNull(wp.pairingEndpointForHost(services, "10.0.0.9"))
+    }
+
+    @org.junit.Test fun letterboxAspect() {
+        val wp = com.shivrajtode.superflasher.core.WirelessPairing
+        // Tall phone (Infinix ~1080x2460) in wide-ish fullscreen box:
+        // height fills, width shrinks, centered — never stretched.
+        val r = wp.letterboxRect(1080f, 1600f, 1080, 2460)!!
+        org.junit.Assert.assertEquals(1600f, r[1], 0.1f)
+        org.junit.Assert.assertEquals(1080f * 1600f / 2460f, r[0], 0.1f)
+        org.junit.Assert.assertEquals((1080f - r[0]) / 2, r[2], 0.1f)
+        org.junit.Assert.assertEquals(0f, r[3], 0.1f)
+        // Aspect of shown rect == target aspect exactly.
+        org.junit.Assert.assertEquals(1080f / 2460f, r[0] / r[1], 0.0001f)
+        // Inline box wider than phone: width fills.
+        val r2 = wp.letterboxRect(1000f, 520f, 1080, 2460)!!
+        org.junit.Assert.assertEquals(520f, r2[1], 0.1f)
+        org.junit.Assert.assertTrue(r2[0] < 1000f)
+        org.junit.Assert.assertNull(wp.letterboxRect(0f, 100f, 1080, 2460))
+        org.junit.Assert.assertNull(wp.letterboxRect(100f, 100f, 0, 0))
+        // Touch mapping inside shown rect: center -> screen center,
+        // corners -> corners, letterbox bar -> null.
+        val c = wp.mapPoint(r[2] + r[0] / 2, r[1] / 2, 1080f, 1600f, 1080, 2460)!!
+        org.junit.Assert.assertEquals(540, c.first)
+        org.junit.Assert.assertEquals(1230, c.second)
+        org.junit.Assert.assertNull(wp.mapPoint(5f, 800f, 1080f, 1600f, 1080, 2460))
+    }
+    @org.junit.Test fun qrEndpointToleranceAndNoWrongPhone() {
+        val wp = com.shivrajtode.superflasher.core.WirelessPairing
+        val services = listOf(
+            com.shivrajtode.superflasher.core.WirelessPairing.MdnsService("studio-abc (2)", wp.PAIRING_SERVICE_TYPE, "10.0.0.5", 40001),
+            com.shivrajtode.superflasher.core.WirelessPairing.MdnsService("adb-x", wp.CONNECT_SERVICE_TYPE, "10.0.0.9", 37001))
+        org.junit.Assert.assertEquals(40001,
+            wp.pairingEndpoint(services, "studio-abc")?.port)
+        // Connect must never fall back to a different phone.
+        org.junit.Assert.assertNull(wp.connectEndpoint(services, "10.0.0.5"))
+        org.junit.Assert.assertEquals(37001,
+            wp.connectEndpoint(services, "10.0.0.9")?.port)
+    }
+    @org.junit.Test fun lockParseAndBlackFrame() {
+        val wp = com.shivrajtode.superflasher.core.WirelessPairing
+        org.junit.Assert.assertEquals(true,
+            wp.parseLocked("mShowingLockscreen=true isStatusBarKeyguard=true"))
+        org.junit.Assert.assertEquals(false,
+            wp.parseLocked("mShowingLockscreen=false"))
+        org.junit.Assert.assertNull(wp.parseLocked("nothing useful"))
+        // vc49 Infinix false positive: generic showing/keyguard words
+        // on an unlocked phone must NOT read as locked.
+        org.junit.Assert.assertEquals(false, wp.parseLocked(
+            "KeyguardServiceDelegate, showing=false, inputRestricted=false, " +
+            "occluded=false, secure=true, deviceHasKeyguard=true " +
+            "mImeShowing=true mShowingLockscreen=false"))
+        org.junit.Assert.assertNull(wp.parseLocked(
+            "mImeShowing=true deviceHasKeyguard=true secure=true"))
+        // Explicit not-showing beats stale trust deviceLocked.
+        org.junit.Assert.assertEquals(false, wp.parseLocked(
+            "mShowingLockscreen=false\ndeviceLocked=true"))
+        org.junit.Assert.assertEquals(true, wp.parseLocked(
+            "Current Trust Manager state:\n  deviceLocked=true"))
+        org.junit.Assert.assertEquals(false, wp.parseLocked(
+            "KeyguardServiceDelegate, showing=false, secure=true"))
+        org.junit.Assert.assertEquals(192000, wp.AUDIO_BYTES_PER_SECOND)
+        org.junit.Assert.assertTrue(wp.isBlackFrame(IntArray(64) { 0xFF000000.toInt() }))
+        org.junit.Assert.assertFalse(wp.isBlackFrame(IntArray(64) { 0xFFFFFFFF.toInt() }))
+        org.junit.Assert.assertFalse(wp.isBlackFrame(IntArray(0)))
+    }
+
+    @org.junit.Test fun vc50SearchNeverAsksQrAndPipDupGuards() {
+        fun src(path: String): String {
+            val a = java.io.File(path)
+            if (a.exists()) return a.readText()
+            val b = java.io.File(path.removePrefix("app/"))
+            if (b.exists()) return b.readText()
+            return java.io.File(path.removePrefix("../")).readText()
+        }
+        val ops = src("app/src/main/java/com/shivrajtode/superflasher/engine/Operations.kt")
+        // Connect errors must never send user to QR scan.
+        org.junit.Assert.assertFalse(ops.contains("pair again with the QR"))
+        org.junit.Assert.assertFalse(ops.contains("with the QR code or the 6-digit"))
+        val tools = src("app/src/main/java/com/shivrajtode/superflasher/ui/ToolsScreens.kt")
+        // Inline code + Shizuku-style notification in search flow.
+        org.junit.Assert.assertTrue(tools.contains("Pair and connect"))
+        org.junit.Assert.assertTrue(tools.contains("Pair with notification (like Shizuku)"))
+        val notif = src("app/src/main/java/com/shivrajtode/superflasher/ui/WirelessPairNotification.kt")
+        org.junit.Assert.assertTrue(notif.contains("RemoteInput"))
+        val audio = src("../server-src/com/shivrajtode/superflasher/server/AudioMain.java")
+        org.junit.Assert.assertTrue(audio.contains("ROUTE_FLAG_LOOP_BACK_RENDER"))
+        org.junit.Assert.assertTrue(audio.contains("REMOTE_SUBMIX"))
+        val live = src("app/src/main/java/com/shivrajtode/superflasher/ui/WirelessLiveScreen.kt")
+        org.junit.Assert.assertTrue(live.contains("CompactKey"))
+        org.junit.Assert.assertTrue(live.contains("both phones together"))
+        val manifest = src("app/src/main/AndroidManifest.xml")
+        org.junit.Assert.assertTrue(manifest.contains("supportsPictureInPicture"))
+        val main = src("app/src/main/java/com/shivrajtode/superflasher/MainActivity.kt")
+        org.junit.Assert.assertTrue(main.contains("onUserLeaveHint"))
+        org.junit.Assert.assertTrue(main.contains("enterPictureInPictureMode"))
     }
 }

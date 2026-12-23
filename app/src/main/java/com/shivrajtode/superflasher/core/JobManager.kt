@@ -18,6 +18,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
 import java.text.SimpleDateFormat
@@ -191,12 +192,39 @@ class JobManager private constructor(
         SimpleDateFormat("HH:mm:ss", Locale.US)
     }
 
+    // vc57: log lines are batched. Patch/flash logs arrive in bursts of
+    // hundreds of lines; one state update (popup recomposition) per line
+    // lagged the whole UI. Lines coalesce for ~120ms, then flush as one
+    // update. flushLog() runs before Done/failure so nothing is lost.
+    private val pendingLog = ArrayDeque<String>()
+    @Volatile private var logFlushScheduled = false
+
     internal fun appendLog(line: String) {
         val stamp = logStampFormat.get()!!.format(Date())
+        val schedule = synchronized(pendingLog) {
+            pendingLog.addLast("[$stamp] $line")
+            if (logFlushScheduled) false else { logFlushScheduled = true; true }
+        }
+        if (schedule) {
+            scope.launch {
+                delay(120)
+                flushLog()
+            }
+        }
+    }
+
+    internal fun flushLog() {
+        val lines = synchronized(pendingLog) {
+            logFlushScheduled = false
+            if (pendingLog.isEmpty()) return
+            val copy = pendingLog.toList()
+            pendingLog.clear()
+            copy
+        }
         _state.update { state ->
             // Amortized trim: copying/trimming a 2000-line list on
             // every line is O(n) per line; only cut when well over.
-            val grown = state.log + "[$stamp] $line"
+            val grown = state.log + lines
             state.copy(log = if (grown.size > 2400) grown.takeLast(2000) else grown)
         }
         persistState()
@@ -207,6 +235,15 @@ class JobManager private constructor(
         if (current.progressDone == done && current.progressTotal == total &&
             (label.isBlank() || label == current.progressLabel)
         ) return // identical tick: skip recomposition churn
+        // vc57: throttle progress state updates to ~10/s. Binary
+        // adb/fastboot can tick far faster; each tick recomposes the
+        // popup + wavy bar. Final (done>=total) and label changes
+        // always pass immediately.
+        val nowMs = System.currentTimeMillis()
+        val isFinal = total > 0 && done >= total
+        val labelChanged = label.isNotBlank() && label != current.progressLabel
+        if (!isFinal && !labelChanged && nowMs - lastProgressMs < 100) return
+        lastProgressMs = nowMs
         _state.update { state ->
             state.copy(progressDone = done, progressTotal = total, progressLabel = label.ifBlank { state.progressLabel })
         }
@@ -219,6 +256,7 @@ class JobManager private constructor(
         }
     }
     @Volatile private var lastNotifPct = -1
+    @Volatile private var lastProgressMs = 0L
 
     internal fun setWriting(writing: Boolean) {
         _state.update { it.copy(writingPartition = writing) }
@@ -241,6 +279,7 @@ class JobManager private constructor(
             cancelHook = null
             cancelRequested = false
             lastNotifPct = -1
+            lastProgressMs = 0L
             _state.value = JobState(title = title, status = JobStatus.RUNNING,
                 wavyNotification = JobNotificationPolicy.isWavyTitle(title))
             persistState(force = true)
@@ -292,6 +331,7 @@ class JobManager private constructor(
                 JobStatus.CANCELLED -> "Cancelled by user"
                 else -> "FAILED: $message"
             })
+            flushLog() // vc57: no batched line may be lost at Done
             val finished = _state.value.copy(status = status, resultMessage = message, writingPartition = false)
             _state.value = finished
             persistState(force = true)

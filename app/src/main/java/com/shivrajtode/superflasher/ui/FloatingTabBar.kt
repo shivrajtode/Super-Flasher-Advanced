@@ -10,6 +10,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.awaitHorizontalTouchSlopOrCancellation
@@ -73,7 +74,7 @@ fun FloatingTabBar(
     modifier: Modifier = Modifier,
 ) {
     if (tabs.isEmpty()) return
-    val surface = MaterialTheme.colorScheme.surfaceContainer
+    val surface = MaterialTheme.colorScheme.surfaceContainerHigh
     Box(
         modifier.fillMaxWidth().padding(horizontal = 14.dp).padding(bottom = 12.dp),
         contentAlignment = Alignment.Center,
@@ -81,8 +82,9 @@ fun FloatingTabBar(
         FloatingTabs(
             tabs, selected, badges, settings, backdrop, onSelect,
             Modifier.widthIn(max = 560.dp).fillMaxWidth().height(64.dp)
-                .shadow(10.dp, CircleShape)
-                .background(surface.copy(alpha = if (settings.blurBars) 0.9f else 1f), CircleShape),
+                .shadow(12.dp, CircleShape)
+                .background(surface.copy(alpha = if (settings.blurBars) 0.92f else 1f), CircleShape)
+                .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.8f), CircleShape),
         )
     }
 }
@@ -100,7 +102,9 @@ fun ClassicTabBar(
 ) {
     if (tabs.isEmpty()) return
     val target = selected.coerceIn(tabs.indices)
-    NavigationBar(modifier = modifier.fillMaxWidth()) {
+    NavigationBar(modifier = modifier.fillMaxWidth(),
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        tonalElevation = 6.dp) {
         tabs.forEachIndexed { index, tab ->
             val badge = if (settings.navBadges) badges[index] ?: 0 else 0
             val label: @Composable (() -> Unit)? = if (settings.navLabels) {
@@ -219,7 +223,7 @@ private fun FloatingTabs(
                 val active = index == target
                 val showLabel = settings.navLabels && (stacked || active)
                 val fg = if (active) MaterialTheme.colorScheme.onPrimaryContainer
-                else MaterialTheme.colorScheme.onSurfaceVariant
+                else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f)
                 val badge = if (settings.navBadges) badges[index] ?: 0 else 0
                 // A default ripple would paint the rectangular hit target over the lens.
                 val tabModifier = Modifier.selectable(

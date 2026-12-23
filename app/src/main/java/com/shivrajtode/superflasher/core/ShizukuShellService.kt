@@ -53,7 +53,13 @@ class ShizukuShellService() : Binder() {
                     val output = File(outputPath)
                     output.parentFile?.mkdirs()
                     if (stdoutPath.isNotBlank()) File(stdoutPath).parentFile?.mkdirs()
-                    val builder = ProcessBuilder(*cmd)
+                    // vc57: unbuffer adb sideload progress (see
+                    // BinaryTransport) so % streams live in Shizuku too.
+                    val effectiveCmd = if ("sideload" in cmd &&
+                        File("/system/bin/stdbuf").exists()) {
+                        arrayOf("stdbuf", "-o0", "-e0", *cmd)
+                    } else cmd
+                    val builder = ProcessBuilder(*effectiveCmd)
                     // adb must never block waiting on stdin during a long op.
                     try { builder.redirectInput(File("/dev/null")) } catch (_: Exception) {}
                     builder.environment().apply {

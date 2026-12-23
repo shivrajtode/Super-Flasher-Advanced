@@ -9,7 +9,7 @@ import java.util.Collections
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * vc41: Shiva pressed Cancel while patching boot and the app crashed
+ * vc41: user pressed Cancel while patching boot and the app crashed
  * with InterruptedIOException on the reader thread. These tests run a
  * real child process, cancel mid-output, and prove no exception
  * escapes on any thread.

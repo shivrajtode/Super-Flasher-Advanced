@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyListState
@@ -35,17 +36,74 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
-/** Pure thumb math (unit-tested): fraction 0..1 of the way through a list. */
+/**
+ * Pure thumb math (unit-tested).
+ *
+ * vc53 root cause of "scrolled to the end, thumb still in the middle":
+ * the old fraction was firstVisibleIndex/(total-1). At the very bottom
+ * firstVisible is only total-visibleCount (e.g. 12 of 19 = 0.63), so the
+ * thumb could never reach the bottom. The fraction must be measured
+ * against the scrollable distance (content - viewport), in pixels,
+ * and snapped to exactly 0/1 at the ends.
+ */
 object FastScrollMath {
-    fun thumbFraction(firstVisible: Int, total: Int): Float =
-        if (total <= 1) 0f else (firstVisible.toFloat() / (total - 1)).coerceIn(0f, 1f)
+    /** Fraction of the scrollable distance travelled: 0 top, 1 bottom. */
+    fun fractionFromPixels(scrollPx: Float, maxScrollPx: Float): Float =
+        if (maxScrollPx <= 0f) 0f else (scrollPx / maxScrollPx).coerceIn(0f, 1f)
 
-    fun indexForFraction(fraction: Float, total: Int): Int =
-        if (total <= 0) 0 else (fraction.coerceIn(0f, 1f) * (total - 1)).roundToInt()
-            .coerceIn(0, total - 1)
+    /**
+     * Lazy list fraction from layout info. Item heights vary, so the
+     * content height is estimated from the average visible item; the
+     * ends are snapped via canScroll so top/bottom are always exact.
+     */
+    fun lazyFraction(
+        firstVisibleIndex: Int,
+        firstVisibleOffsetPx: Int,
+        avgItemPx: Float,
+        total: Int,
+        viewportPx: Int,
+        canScrollBackward: Boolean,
+        canScrollForward: Boolean,
+    ): Float {
+        if (!canScrollBackward) return 0f
+        if (!canScrollForward) return 1f
+        if (total <= 0 || avgItemPx <= 0f || viewportPx <= 0) return 0f
+        val maxScroll = avgItemPx * total - viewportPx
+        val scroll = firstVisibleIndex * avgItemPx - firstVisibleOffsetPx
+        return fractionFromPixels(scroll, maxScroll)
+    }
 
-    fun thumbHeightFraction(visible: Int, total: Int): Float =
-        if (total <= 0) 1f else (visible.toFloat() / total).coerceIn(0.08f, 1f)
+    /** Thumb height = viewport share of the whole content. */
+    fun thumbHeightFraction(viewportPx: Float, contentPx: Float): Float =
+        if (contentPx <= 0f || viewportPx <= 0f) 1f
+        else (viewportPx / contentPx).coerceIn(0.08f, 1f)
+
+    /** Dragging to fraction f lands on the first item of that page. */
+    fun indexForFraction(fraction: Float, total: Int, visible: Int): Int {
+        if (total <= 0) return 0
+        val lastFirst = (total - visible.coerceAtLeast(1)).coerceAtLeast(0)
+        return (fraction.coerceIn(0f, 1f) * lastFirst).roundToInt().coerceIn(0, lastFirst)
+    }
+
+    /** One thumb height (px) used for BOTH drawing and offset math. */
+    fun thumbHeightPx(trackPx: Int, heightFraction: Float, minPx: Float): Float =
+        if (trackPx <= 0) 0f
+        else (trackPx * heightFraction.coerceIn(0.08f, 1f))
+            .coerceAtLeast(minPx).coerceAtMost(trackPx.toFloat())
+
+    /** Thumb top offset: fraction 1 puts the thumb flush with the bottom. */
+    fun thumbOffsetPx(fraction: Float, trackPx: Int, thumbHeightPx: Float): Float =
+        fraction.coerceIn(0f, 1f) * (trackPx - thumbHeightPx).coerceAtLeast(0f)
+
+    /**
+     * Pointer Y -> scroll fraction. The pointer grabs the thumb centre,
+     * so the travel range is track minus thumb height, not the whole
+     * track (old code mapped y/track, so drags never matched the thumb).
+     */
+    fun dragFraction(pointerYPx: Float, trackPx: Int, thumbHeightPx: Float): Float {
+        val travel = (trackPx - thumbHeightPx).coerceAtLeast(1f)
+        return ((pointerYPx - thumbHeightPx / 2f) / travel).coerceIn(0f, 1f)
+    }
 }
 
 /**
@@ -63,34 +121,48 @@ private fun ScrollThumb(
     var trackHeightPx by remember { mutableIntStateOf(0) }
     var dragging by remember { mutableStateOf(false) }
     val density = LocalDensity.current
+    // vc53: ONE thumb height for drawing, offset and drag mapping.
+    // Before, offset used max(48dp, track*fraction) while the drawn
+    // thumb used track*fraction, so it never sat flush at the bottom.
+    val thumbHeightPx = FastScrollMath.thumbHeightPx(
+        trackHeightPx, heightFraction, with(density) { 48.dp.toPx() },
+    )
     Box(
         Modifier.fillMaxHeight().width(22.dp)
             .onSizeChanged { trackHeightPx = it.height }
-            .pointerInput(trackHeightPx) {
+            .pointerInput(trackHeightPx, thumbHeightPx) {
                 if (trackHeightPx <= 0) return@pointerInput
                 detectVerticalDragGestures(
                     onDragStart = { offset ->
                         dragging = true
-                        onDragFraction((offset.y / trackHeightPx).coerceIn(0f, 1f))
+                        onDragFraction(
+                            FastScrollMath.dragFraction(offset.y, trackHeightPx, thumbHeightPx),
+                        )
                     },
                     onDragEnd = { dragging = false },
                     onDragCancel = { dragging = false },
                 ) { change, _ ->
                     change.consume()
-                    onDragFraction((change.position.y / trackHeightPx).coerceIn(0f, 1f))
+                    onDragFraction(
+                        FastScrollMath.dragFraction(
+                            change.position.y, trackHeightPx, thumbHeightPx,
+                        ),
+                    )
                 }
             },
         contentAlignment = Alignment.TopEnd,
     ) {
-        val thumbHeight = with(density) {
-            (trackHeightPx * heightFraction).coerceAtLeast(48.dp.toPx())
-        }
-        val maxOffset = (trackHeightPx - thumbHeight).coerceAtLeast(0f)
         Box(
             Modifier
-                .offset { IntOffset(0, (fraction * maxOffset).roundToInt()) }
+                .offset {
+                    IntOffset(
+                        0,
+                        FastScrollMath.thumbOffsetPx(fraction, trackHeightPx, thumbHeightPx)
+                            .roundToInt(),
+                    )
+                }
                 .width(if (dragging) 10.dp else 6.dp)
-                .fillMaxHeight(heightFraction.coerceAtLeast(0.08f))
+                .height(with(density) { thumbHeightPx.toDp() })
                 .clip(RoundedCornerShape(50))
                 .background(
                     MaterialTheme.colorScheme.primary.copy(alpha = if (dragging) 0.95f else 0.55f),
@@ -119,7 +191,6 @@ fun FastScrollLazy(
     resetKey: Any? = null,
     content: @Composable (LazyListState) -> Unit,
 ) {
-    val scope = rememberCoroutineScope()
     // Non-saveable on purpose (vc46): fresh entry = top, never the
     // middle position restored from a previous visit.
     val state = remember { LazyListState() }
@@ -131,23 +202,50 @@ fun FastScrollLazy(
     }
     Box(modifier) {
         content(state)
-        val info = state.layoutInfo
-        val itemCount = info.totalItemsCount
-        val visibleCount = info.visibleItemsInfo.size
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.CenterEnd) {
-            ScrollThumb(
-                fraction = FastScrollMath.thumbFraction(state.firstVisibleItemIndex, itemCount),
-                heightFraction = FastScrollMath.thumbHeightFraction(visibleCount, itemCount),
-                visible = itemCount > visibleCount && visibleCount > 0,
-                onDragFraction = { f ->
-                    scope.launch {
-                        try {
-                            state.scrollToItem(FastScrollMath.indexForFraction(f, itemCount))
-                        } catch (_: Throwable) { /* list changed mid-drag */ }
-                    }
-                },
-            )
-        }
+        // vc57: thumb reads scroll state in its OWN composable, so
+        // scrolling recomposes only the thumb — not the list content.
+        LazyScrollThumb(state)
+    }
+}
+
+@Composable
+private fun LazyScrollThumb(state: LazyListState) {
+    val scope = rememberCoroutineScope()
+    val info = state.layoutInfo
+    val itemCount = info.totalItemsCount
+    val visibleItems = info.visibleItemsInfo
+    val visibleCount = visibleItems.size
+    val viewportPx = info.viewportSize.height
+    val avgItemPx = if (visibleCount > 0)
+        visibleItems.sumOf { it.size }.toFloat() / visibleCount else 0f
+    val contentPx = avgItemPx * itemCount +
+        info.beforeContentPadding + info.afterContentPadding
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.CenterEnd) {
+        ScrollThumb(
+            fraction = FastScrollMath.lazyFraction(
+                firstVisibleIndex = state.firstVisibleItemIndex,
+                firstVisibleOffsetPx = visibleItems.firstOrNull()?.offset ?: 0,
+                avgItemPx = avgItemPx,
+                total = itemCount,
+                viewportPx = viewportPx,
+                canScrollBackward = state.canScrollBackward,
+                canScrollForward = state.canScrollForward,
+            ),
+            heightFraction = FastScrollMath.thumbHeightFraction(
+                viewportPx.toFloat(), contentPx,
+            ),
+            visible = (state.canScrollBackward || state.canScrollForward) &&
+                visibleCount > 0,
+            onDragFraction = { f ->
+                scope.launch {
+                    try {
+                        state.scrollToItem(
+                            FastScrollMath.indexForFraction(f, itemCount, visibleCount),
+                        )
+                    } catch (_: Throwable) { /* list changed mid-drag */ }
+                }
+            },
+        )
     }
 }
 
@@ -159,7 +257,7 @@ fun FastScrollLazy(
 object UiMemory {
     val scroll = mutableMapOf<String, Int>()
     var toolsOpenSection: String? = null
-    var wirelessOpenSection: String? = "search"
+    var wirelessOpenSection: String? = null // vc52: never auto-open Search
     var wirelessPanelSection: String? = null
 }
 
@@ -191,24 +289,34 @@ fun FastScrollColumn(
             snapshotFlow { state.value }.collect { UiMemory.scroll[stateKey] = it }
         }
     }
+    Box(modifier) {
+        Column(Modifier.fillMaxSize().verticalScroll(state), content = content)
+        // vc57: isolated thumb (see LazyScrollThumb).
+        ColumnScrollThumb(state)
+    }
+}
+
+@Composable
+private fun ColumnScrollThumb(state: ScrollState) {
     val scope = rememberCoroutineScope()
     var viewportPx by remember { mutableFloatStateOf(0f) }
-    Box(modifier.onSizeChanged { viewportPx = it.height.toFloat() }) {
-        Column(Modifier.fillMaxSize().verticalScroll(state), content = content)
-        val max = state.maxValue
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.CenterEnd) {
-            ScrollThumb(
-                fraction = if (max <= 0) 0f else state.value.toFloat() / max,
-                heightFraction = if (max <= 0 || viewportPx <= 0f) 1f
-                    else (viewportPx / (viewportPx + max)).coerceIn(0.08f, 1f),
-                visible = max > 0,
-                onDragFraction = { f ->
-                    scope.launch {
-                        try { state.scrollTo((f * max).roundToInt()) }
-                        catch (_: Throwable) { /* list changed mid-drag */ }
-                    }
-                },
-            )
-        }
+    val max = state.maxValue
+    Box(
+        Modifier.fillMaxSize().onSizeChanged { viewportPx = it.height.toFloat() },
+        contentAlignment = Alignment.CenterEnd,
+    ) {
+        ScrollThumb(
+            fraction = FastScrollMath.fractionFromPixels(state.value.toFloat(), max.toFloat()),
+            heightFraction = FastScrollMath.thumbHeightFraction(
+                viewportPx, viewportPx + max,
+            ),
+            visible = max > 0,
+            onDragFraction = { f ->
+                scope.launch {
+                    try { state.scrollTo((f * max).roundToInt()) }
+                    catch (_: Throwable) { /* list changed mid-drag */ }
+                }
+            },
+        )
     }
 }

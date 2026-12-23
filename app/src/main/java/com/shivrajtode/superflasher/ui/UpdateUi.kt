@@ -64,6 +64,10 @@ fun UpdateChecker(showMessage: (String) -> Unit) {
     }
     LaunchedEffect(manualTick) {
         val manual = manualTick > 0
+        // vc57: auto check waits until startup has settled (network +
+        // JSON on IO still competes with first frames on low-end).
+        // Manual check from Settings stays instant.
+        if (!manual) kotlinx.coroutines.delay(3_000)
         when (val result = withContext(Dispatchers.IO) { Updater.checkForUpdate(context) }) {
             is Updater.CheckResult.UpdateAvailable -> {
                 error = null

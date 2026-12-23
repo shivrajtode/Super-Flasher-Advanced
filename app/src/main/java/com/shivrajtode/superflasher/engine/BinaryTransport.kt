@@ -152,7 +152,7 @@ class BinaryTransport(context: Context) {
             try {
                 InputStreamReader(process.inputStream, Charsets.UTF_8).use { stream ->
                     val segments = SegmentReader(output::line)
-                    val buffer = CharArray(4096)
+                    val buffer = CharArray(16384)
                     while (true) {
                         val count = stream.read(buffer)
                         if (count < 0) break
@@ -191,9 +191,26 @@ class BinaryTransport(context: Context) {
             append(BinaryOutputParser.shellQuote(home.absolutePath))
             append(" TMPDIR=")
             append(BinaryOutputParser.shellQuote(context.cacheDir.absolutePath))
-            append(" ANDROID_ADB_SERVER_PORT="); append(ROOT_ADB_PORT); append("; exec ")
+            append(" ANDROID_ADB_SERVER_PORT="); append(ROOT_ADB_PORT); append("; ")
+            // vc57: adb sideload progress ("serving: ... (~47%)") is
+            // block-buffered when stdout is a pipe, so Root showed no
+            // live % like Non-root (user's report) and the reader
+            // thread woke in bursts. stdbuf -o0/-e0 makes it stream.
+            // Only for sideload, only if stdbuf exists; proven command
+            // itself unchanged.
+            if ("sideload" in args) {
+                append("if command -v stdbuf >/dev/null 2>&1; then exec stdbuf -o0 -e0 ")
+            } else {
+                append("exec ")
+            }
             append(BinaryOutputParser.shellQuote(binary.absolutePath))
             args.forEach { append(' '); append(BinaryOutputParser.shellQuote(it)) }
+            if ("sideload" in args) {
+                append("; else exec ")
+                append(BinaryOutputParser.shellQuote(binary.absolutePath))
+                args.forEach { append(' '); append(BinaryOutputParser.shellQuote(it)) }
+                append("; fi")
+            }
             stdoutFile?.let { append(" > "); append(BinaryOutputParser.shellQuote(it.absolutePath)) }
         }
         val process = ProcessBuilder("su", "-c", script).redirectErrorStream(true).start()
@@ -203,7 +220,7 @@ class BinaryTransport(context: Context) {
             try {
                 InputStreamReader(process.inputStream, Charsets.UTF_8).use { stream ->
                     val segments = SegmentReader(output::line)
-                    val buffer = CharArray(4096)
+                    val buffer = CharArray(16384)
                     while (true) {
                         val count = stream.read(buffer)
                         if (count < 0) break
@@ -292,7 +309,7 @@ class BinaryTransport(context: Context) {
                     val source = if (stdoutFile != null) process.errorStream else process.inputStream
                     InputStreamReader(source, Charsets.UTF_8).use { stream ->
                         val segments = SegmentReader(output::line)
-                        val buffer = CharArray(4096)
+                        val buffer = CharArray(16384)
                         while (true) {
                             val count = stream.read(buffer)
                             if (count < 0) break

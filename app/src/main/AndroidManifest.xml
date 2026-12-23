@@ -51,23 +51,43 @@
         <activity
             android:name=".MainActivity"
             android:exported="true"
-            android:configChanges="orientation|screenSize|keyboardHidden|uiMode"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|uiMode"
+            android:supportsPictureInPicture="true"
+            android:resizeableActivity="true"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-            <!-- ADB/fastboot interfaces only (FF/42/01, FF/42/03): lets the
-                 user pick this app once ("always") so Android remembers USB
-                 permission instead of popup + Open-with chooser every plug.
-                 Without this filter the system MTP chooser kept appearing. -->
+        </activity>
+
+        <!-- vc57: USB-attach handling lives on an alias that is enabled
+             ONLY in Non-root mode (App toggles it per mode). In Root /
+             Shizuku the alias is disabled, so Android can never show
+             the "open Super Flasher / allow USB" popup on plug-in —
+             user: "Root mode mein bhi non-root ka popup aa raha hai".
+             ADB/fastboot interfaces only (FF/42/01, FF/42/03). -->
+        <activity-alias
+            android:name=".UsbAttachAlias"
+            android:enabled="false"
+            android:exported="true"
+            android:targetActivity=".MainActivity">
             <intent-filter>
                 <action android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED" />
             </intent-filter>
             <meta-data
                 android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED"
                 android:resource="@xml/device_filter" />
-        </activity>
+        </activity-alias>
+
+        <!-- Shizuku-style pairing code notification input -->
+        <receiver
+            android:name=".ui.WirelessPairReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.shivrajtode.superflasher.action.PAIR_CODE" />
+            </intent-filter>
+        </receiver>
 
         <!-- Telegram-style bubble content for running jobs -->
         <activity

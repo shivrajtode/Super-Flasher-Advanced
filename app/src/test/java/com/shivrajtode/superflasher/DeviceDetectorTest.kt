@@ -83,10 +83,10 @@ class DeviceDetectorTest {
         val adb = DetectedDevice(DetectedState.ADB_DEVICE, serial = "A", headline = "ADB device", hint = "")
         assertEquals(DetectedState.NONE, d.offer(adb).state)
         assertEquals(DetectedState.ADB_DEVICE, d.offer(adb).state)
-        // Transient empty polls must not flip-flop the card: disappearing
-        // needs 3 consecutive empty polls (tab switch / Files shell work
-        // right before a Home poll caused the vc19 "No device" flip).
-        assertEquals(DetectedState.ADB_DEVICE, d.offer(DetectedDevice.NONE).state)
+        // vc57: disappearing needs 2 consecutive empty polls (was 3:
+        // card showed connected ~5s after unplug). One transient empty
+        // still cannot flip the card; real unplug is instant via the
+        // USB detach broadcast (forceNone).
         assertEquals(DetectedState.ADB_DEVICE, d.offer(DetectedDevice.NONE).state)
         assertEquals(DetectedState.NONE, d.offer(DetectedDevice.NONE).state)
         // Same-state refresh updates fields immediately.
